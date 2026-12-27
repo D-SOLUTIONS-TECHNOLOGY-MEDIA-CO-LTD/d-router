@@ -4,13 +4,15 @@ App thử, xóa sau khi dùng. Nó không đụng tới D-Router thật, Claude 
 
 Cần macOS 13 trở lên và Xcode Command Line Tools. Nếu bạn đã chạy được `git` trong Terminal thì đã có.
 
+Tải `m0-mac` ở cuối trang của lần chạy CI (phải đăng nhập GitHub) bằng trình duyệt, giải nén, rồi mở Terminal ở thư mục vừa giải nén. Mọi lệnh dưới đây chạy ở thư mục đó.
+
 Mỗi bước có dòng **Ghi lại**. Gửi lại các ghi chú đó cùng file `ket-qua.txt` ở cuối.
 
 ## 1. Mở thẳng từ file .dmg (B5)
 
 1. Mở file `.dmg`. **Chưa kéo** app vào Applications; bấm đúp `m0` ngay trong cửa sổ đó.
 2. macOS sẽ chặn vì app chưa có chữ ký Apple. Mở Cài đặt hệ thống > Quyền riêng tư & Bảo mật, kéo xuống, bấm **Vẫn mở**.
-3. Khi thấy icon mới trên thanh menu, mở Terminal ở thư mục này và chạy:
+3. Khi thấy icon mới trên thanh menu, chạy:
 
 ```bash
 bash check/mac.sh b5
@@ -22,7 +24,7 @@ bash check/mac.sh b5
 
 ## 2. Cửa sổ và icon (B1)
 
-1. Kéo `m0` vào Applications, đóng cửa sổ `.dmg`, mở `m0` từ Applications.
+1. Kéo `m0` vào Applications, đóng cửa sổ `.dmg`, mở `m0` từ Applications. Nếu macOS lại chặn, làm như bước 1.
 2. Bấm icon trên thanh menu > **Mở**. Đóng cửa sổ bằng nút đỏ. Bấm **Mở** lần nữa.
 3. Đổi máy sang nền tối rồi nền sáng.
 
