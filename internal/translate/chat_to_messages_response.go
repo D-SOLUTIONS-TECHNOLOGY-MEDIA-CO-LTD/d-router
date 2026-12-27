@@ -35,6 +35,8 @@ type chatCallPart struct {
 	Index    *int           `json:"index"`
 	ID       string         `json:"id"`
 	Function chatCallTarget `json:"function"`
+	// ExtraContent is provider data that some providers want back.
+	ExtraContent json.RawMessage `json:"extra_content"`
 }
 
 type chatCallTarget struct {
