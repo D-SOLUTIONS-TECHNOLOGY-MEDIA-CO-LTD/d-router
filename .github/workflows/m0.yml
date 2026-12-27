@@ -1,0 +1,74 @@
+name: m0
+
+on:
+  push:
+    branches: [m0-spike]
+    paths: [spike/m0/**, .github/workflows/m0.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: spike/m0
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: spike/m0/go.mod
+          cache-dependency-path: spike/m0/go.sum
+      - run: sw_vers; uname -m; go vet .; check/build.sh 0.0.1
+      - run: check/window.sh bin/m0.app
+      - if: always()
+        run: check/keychain.sh bin/m0.app
+        env:
+          M0_TEMP_KEYCHAIN: "1"
+      - if: always()
+        run: cat app.log results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: spike/m0/window.png
+
+  stream:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: spike/m0/go.mod
+          cache-dependency-path: spike/m0/go.sum
+      - run: check/build.sh 0.0.1
+      - run: . check/lib.sh; start bin/m0.app; check/stream.sh A7
+      - if: always()
+        run: cat app.log results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
+
+  update:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: spike/m0/go.mod
+          cache-dependency-path: spike/m0/go.sum
+      - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 && echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: check/release.sh release
+      - run: check/dmg.sh release/old.app mac
+      - run: cp -R release/good mac/update; cp -R check README.md mac/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m0-mac
+          path: spike/m0/mac
+      - if: always()
+        run: check/update.sh "$PWD/release"
+      - if: always()
+        run: cat app.log results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
