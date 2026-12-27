@@ -1,10 +1,12 @@
 package router
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ const (
 	limitCooldown  = 60 * time.Second // a rate limit without a usable Retry-After
 	maxRetryAfter  = 10 * time.Minute
 	maxMessage     = 1000 // characters
+	minRedacted    = 8    // bytes
 	contextCode    = "context_length_exceeded"
 	contextMessage = "prompt is too long"
 )
@@ -37,7 +40,8 @@ func (e *UnknownModelError) Error() string {
 }
 
 // ExhaustedError reports that no entry could answer. Status is the one to give to
-// the tool: that of the last failure, or 502 or 504 if there was no HTTP error.
+// the tool: that of the last failure, or 502 or 504 if there was no HTTP error. A
+// problem with the key or the payment is 502 as well; Attempts has the real status.
 type ExhaustedError struct {
 	Attempts []Attempt // empty if no model has been set up
 	Status   int
@@ -104,6 +108,9 @@ type failure struct {
 
 func (f *failure) clientStatus() int {
 	switch {
+	case f.state == StateCheckKey:
+		// Tools take 401 and the like as a problem of their own login.
+		return http.StatusBadGateway
 	case f.status >= 400:
 		return f.status
 	case f.timeout:
@@ -117,12 +124,16 @@ func broken(status int, reason string) *failure {
 	return &failure{status: status, reason: reason, state: StateCooldown, rest: errorCooldown}
 }
 
+func badKey(status int) *failure {
+	return &failure{status: status, reason: "API key rejected", state: StateCheckKey}
+}
+
 // statusFailure classifies an HTTP error status, or returns nil if the request
 // itself was refused.
 func statusFailure(status int, h http.Header, now time.Time) *failure {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return &failure{status: status, reason: "API key rejected", state: StateCheckKey}
+		return badKey(status)
 	case status == http.StatusPaymentRequired:
 		return &failure{status: status, reason: "payment required", state: StateCheckKey}
 	case status == http.StatusNotFound:
@@ -155,72 +166,53 @@ func retryAfter(value string, now time.Time) time.Duration {
 	return min(max(rest, 0), maxRetryAfter)
 }
 
-// providerError is what a provider says about a failed request.
-type providerError struct{ message, code, kind string }
-
-// parseProviderError reads the common JSON shapes. Anything else gives an empty
-// result.
-func parseProviderError(raw []byte) providerError {
-	var list []json.RawMessage // Gemini can wrap the object in an array
-	if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
-		raw = list[0]
-	}
-	body := fields(raw)
-	inner := body["error"]
-	if s := text(inner); s != "" {
-		return providerError{message: s, code: text(body["code"]), kind: text(body["type"])}
-	}
-	e := fields(inner)
-	if len(e) == 0 {
-		e = fields(fields(body["response"])["error"]) // a response.failed event
-	}
-	if len(e) == 0 {
-		e = body
-	}
-	message := text(e["message"])
-	if message == "" {
-		message = text(e["detail"])
-	}
-	return providerError{message: message, code: text(e["code"]), kind: text(e["type"])}
-}
-
-func fields(raw []byte) map[string]json.RawMessage {
-	var o map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &o)
-	return o
-}
-
-func text(raw []byte) string {
-	var s string
-	_ = json.Unmarshal(raw, &s)
-	return s
-}
-
 // contextOverflow reports that the conversation is too long for the model. Tools
 // react to it by compacting.
-func (e providerError) contextOverflow() bool {
-	if e.code == contextCode || e.kind == contextCode {
-		return true
+func contextOverflow(e provider.APIError) bool {
+	// The code or type can be longer, as in exceed_context_size_error.
+	s := strings.ToLower(e.Code + "\n" + e.Type + "\n" + e.Message)
+	for _, sign := range []string{
+		contextCode, contextMessage, "maximum context length", "exceed_context_size", "exceed context limit",
+	} {
+		if strings.Contains(s, sign) {
+			return true
+		}
 	}
-	m := strings.ToLower(e.message)
-	return strings.Contains(m, contextMessage) || strings.Contains(m, "maximum context length") ||
-		strings.Contains(m, contextCode) ||
-		strings.Contains(m, "input token count") && strings.Contains(m, "exceeds the maximum") // Gemini
+	return strings.Contains(s, "input token count") && strings.Contains(s, "exceeds the maximum") // Gemini
 }
 
-// rejection builds the failure for a request the provider refused. raw is its error
-// body or event.
-func (a *attempt) rejection(status, clientStatus int, raw []byte) *failure {
-	e := parseProviderError(raw)
-	message, code, reason := e.message, "", "request rejected"
-	if a.key != "" {
-		// Before cutting, which could leave a part of the key.
-		message = strings.ReplaceAll(message, a.key, "[redacted]")
+// redact removes the key from a message, also where it is escaped. Very short keys,
+// as local servers use, are no secret and could be a part of any word.
+func redact(message, key string) string {
+	if len(key) < minRedacted {
+		return message
 	}
+	var plain bytes.Buffer
+	enc := json.NewEncoder(&plain)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(key) // a string, cannot fail
+	html, _ := json.Marshal(key)
+	inner := strings.TrimSuffix(plain.String(), "\n")
+	for _, form := range []string{
+		key, url.QueryEscape(key), url.PathEscape(key), inner[1 : len(inner)-1], string(html[1 : len(html)-1]),
+	} {
+		message = strings.ReplaceAll(message, form, "[redacted]")
+	}
+	return message
+}
+
+// rejection builds the failure for a request the provider refused with e.
+func (a *attempt) rejection(status, clientStatus int, e provider.APIError) *failure {
+	overflow := contextOverflow(e)
+	if e.Wrapped != nil && contextOverflow(*e.Wrapped) {
+		e, overflow = *e.Wrapped, true
+	}
+	// Before cutting, which could leave a part of the key.
+	message, code, reason := redact(e.Message, a.key), "", "request rejected"
 	if strings.TrimSpace(message) == "" {
 		message = fmt.Sprintf("The provider rejected the request (HTTP %d).", clientStatus)
 	}
-	if e.contextOverflow() {
+	if overflow {
 		code, reason = contextCode, "context limit exceeded"
 		if a.call.Client == provider.Messages && !strings.HasPrefix(message, contextMessage) {
 			message = contextMessage + ": " + message
@@ -238,8 +230,9 @@ func (a *attempt) rejection(status, clientStatus int, raw []byte) *failure {
 // badReply classifies a 200 response whose body or event raw could not be used. A
 // context overflow can be reported this way too.
 func (a *attempt) badReply(raw []byte) *failure {
-	if parseProviderError(raw).contextOverflow() {
-		return a.rejection(http.StatusOK, http.StatusBadRequest, raw)
+	e := provider.ParseAPIError(raw)
+	if contextOverflow(e) || e.Wrapped != nil && contextOverflow(*e.Wrapped) {
+		return a.rejection(http.StatusOK, http.StatusBadRequest, e)
 	}
 	return broken(http.StatusOK, "unreadable response")
 }

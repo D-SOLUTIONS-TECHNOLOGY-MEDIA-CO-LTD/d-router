@@ -22,18 +22,26 @@ const (
 type health struct {
 	now func() time.Time
 
-	mu          sync.Mutex
-	badKeys     map[string]bool // by provider ID
-	unavailable map[string]bool // by "provider/model"
-	cooldowns   map[string]time.Time
+	mu sync.Mutex
+	// Calls overlap, so every change has a number: the result of a call must not
+	// undo what was learned after it began.
+	last        int
+	badKeys     map[string]int // by provider ID, the number of the change
+	unavailable map[string]int // by "provider/model"
+	cooldowns   map[string]cooldown
 	resets      map[string]int // by provider ID
+}
+
+type cooldown struct {
+	until  time.Time
+	change int
 }
 
 func newHealth(now func() time.Time) *health {
 	return &health{
 		now:     now,
-		badKeys: map[string]bool{}, unavailable: map[string]bool{},
-		cooldowns: map[string]time.Time{}, resets: map[string]int{},
+		badKeys: map[string]int{}, unavailable: map[string]int{},
+		cooldowns: map[string]cooldown{}, resets: map[string]int{},
 	}
 }
 
@@ -41,9 +49,9 @@ func newHealth(now func() time.Time) *health {
 // mu.
 func (h *health) model(ref config.ModelRef) State {
 	switch name := ref.String(); {
-	case h.unavailable[name]:
+	case h.unavailable[name] > 0:
 		return StateModelUnavailable
-	case h.now().Before(h.cooldowns[name]):
+	case h.now().Before(h.cooldowns[name].until):
 		return StateCooldown
 	}
 	return StateOK
@@ -52,7 +60,7 @@ func (h *health) model(ref config.ModelRef) State {
 // entry returns the state that decides whether an entry is tried. The caller holds
 // mu.
 func (h *health) entry(ref config.ModelRef) State {
-	if h.badKeys[ref.Provider] {
+	if h.badKeys[ref.Provider] > 0 {
 		return StateCheckKey
 	}
 	return h.model(ref)
@@ -64,63 +72,79 @@ func (h *health) usable(ref config.ModelRef) bool {
 	return h.entry(ref) == StateOK
 }
 
-// lastResort picks the entry to try when all are skipped: the one whose cooldown
-// ends first, or else the first one.
+// lastResort picks the entry to try when all were skipped: one that has become ok
+// since, or the one whose cooldown ends first, or else the first one.
 func (h *health) lastResort(refs []config.ModelRef) config.ModelRef {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	best := refs[0]
 	var ends time.Time
 	for _, ref := range refs {
-		until := h.cooldowns[ref.String()]
-		if h.entry(ref) == StateCooldown && (ends.IsZero() || until.Before(ends)) {
-			best, ends = ref, until
+		switch until := h.cooldowns[ref.String()].until; h.entry(ref) {
+		case StateOK:
+			return ref
+		case StateCooldown:
+			if ends.IsZero() || until.Before(ends) {
+				best, ends = ref, until
+			}
 		}
 	}
 	return best
 }
 
-// generation changes with every reset of the provider. A failure is recorded only
-// if it has not changed since the attempt began: a request that was sent with the
-// old key must not mark the new one.
-func (h *health) generation(providerID string) int {
+// begin returns the mark to pass on with the result of an attempt that starts now.
+func (h *health) begin() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.resets[providerID]
+	return h.last
 }
 
-func (h *health) fail(ref config.ModelRef, generation int, f *failure) {
+// fail records a failure, unless the provider was reset during the attempt: it may
+// have used the old key.
+func (h *health) fail(ref config.ModelRef, mark int, f *failure) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.resets[ref.Provider] != generation {
+	if h.resets[ref.Provider] > mark {
 		return
 	}
+	h.last++
 	name := ref.String()
 	switch f.state {
 	case StateCheckKey:
-		h.badKeys[ref.Provider] = true
+		h.badKeys[ref.Provider] = h.last
 	case StateModelUnavailable:
-		h.unavailable[name] = true
+		h.unavailable[name] = h.last
 	case StateCooldown:
 		// A parallel request may have learned of a longer one.
-		if until := h.now().Add(f.rest); until.After(h.cooldowns[name]) {
-			h.cooldowns[name] = until
+		until := h.now().Add(f.rest)
+		if known := h.cooldowns[name].until; known.After(until) {
+			until = known
 		}
+		h.cooldowns[name] = cooldown{until, h.last}
 	}
 }
 
-func (h *health) succeed(ref config.ModelRef) {
+// succeed clears what was recorded before the attempt began.
+func (h *health) succeed(ref config.ModelRef, mark int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.badKeys, ref.Provider)
-	delete(h.unavailable, ref.String())
-	delete(h.cooldowns, ref.String())
+	name := ref.String()
+	if h.badKeys[ref.Provider] <= mark {
+		delete(h.badKeys, ref.Provider)
+	}
+	if h.unavailable[name] <= mark {
+		delete(h.unavailable, name)
+	}
+	if h.cooldowns[name].change <= mark {
+		delete(h.cooldowns, name)
+	}
 }
 
 func (h *health) reset(providerID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.resets[providerID]++
+	h.last++
+	h.resets[providerID] = h.last
 	delete(h.badKeys, providerID)
 	for name := range h.unavailable {
 		if strings.HasPrefix(name, providerID+"/") {
@@ -144,7 +168,7 @@ func (r *Router) States() map[string]State {
 	states := map[string]State{}
 	for _, p := range settings.Providers {
 		states[p.ID] = StateOK
-		if h.badKeys[p.ID] {
+		if h.badKeys[p.ID] > 0 {
 			states[p.ID] = StateCheckKey
 		}
 	}

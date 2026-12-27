@@ -155,6 +155,11 @@ func TestContextOverflow(t *testing.T) {
 		deepseek  = `{"error":{"message":"This model's maximum context length is 8 tokens.","code":"invalid_request_error"}}`
 		gemini    = `[{"error":{"code":400,"message":"The input token count (9) exceeds the maximum number of tokens allowed (8).","status":"INVALID_ARGUMENT"}}]`
 	)
+	const (
+		router = `{"error":{"code":400,"message":"Provider returned error","metadata":{"raw":"{\"error\":{\"message\":\"maximum context length is 8\"}}"}}}`
+		llama  = `{"error":{"code":400,"message":"too big","type":"exceed_context_size_error"}}`
+		output = `{"type":"error","error":{"message":"input length and max_tokens exceed context limit: 9 + 1 > 8"}}`
+	)
 	failed := "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"Too much.\"}}}\n\n"
 	for _, c := range []struct {
 		name    string
@@ -169,6 +174,10 @@ func TestContextOverflow(t *testing.T) {
 		{"array", provider.Chat, "gemini/a", reply(400, gemini), "The input token count (9) exceeds the maximum number of tokens allowed (8)."},
 		{"translated", provider.Responses, "anthropic/a", reply(400, anthropic), "prompt is too long: 9 tokens > 8 maximum"},
 		{"event", provider.Responses, "openai/a", streamed(failed), "Too much."},
+		{"wrapped", provider.Messages, "deepseek/a", reply(400, router), "prompt is too long: maximum context length is 8"},
+		{"wrapped in 200", provider.Messages, "deepseek/a", reply(200, router), "prompt is too long: maximum context length is 8"},
+		{"size", provider.Chat, "deepseek/a", reply(400, llama), "too big"},
+		{"limit", provider.Messages, "anthropic/a", reply(400, output), "prompt is too long: input length and max_tokens exceed context limit: 9 + 1 > 8"},
 		{"200 body", provider.Messages, "deepseek/a", reply(200, openai), "prompt is too long: Too much."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -214,6 +223,39 @@ func TestRejectedMessage(t *testing.T) {
 		if got, _ := errorBody(t, err); got != want {
 			t.Errorf("%.60s: %q", body, got)
 		}
+	}
+}
+
+func TestRedact(t *testing.T) {
+	const key = `ab/c+d&"e f"`
+	for _, form := range []string{
+		key, `ab%2Fc%2Bd%26%22e+f%22`, `ab%2Fc+d&%22e%20f%22`, `ab/c+d&\"e f\"`, `ab/c+d\u0026\"e f\"`,
+	} {
+		if got := redact("bad <"+form+">", key); got != "bad <[redacted]>" {
+			t.Errorf("%s: %s", form, got)
+		}
+	}
+	if got := redact("ollama is not valid", "ollama"); got != "ollama is not valid" {
+		t.Errorf("short key: %s", got)
+	}
+}
+
+func TestDroppedNames(t *testing.T) {
+	const body = `{"model":"main","max_tokens":10,"x_secret":"zq9","messages":[{"role":"user","content":"hi"}]}`
+	f := newFixture(t, first, "anthropic/a")
+	call := Call{Client: provider.Messages, Model: "main", Body: []byte(body)}
+	if out, _, err := f.do(call); err != nil || len(out.Dropped) != 1 || out.Dropped[0] != "x_secret" {
+		t.Errorf("%+v, %v", out, err)
+	}
+	// Those of an entry that did not end the call are left out.
+	f.handle("deepseek", reply(500, ""))
+	f.handle("anthropic", reply(200, messagesOK))
+	if out, _, err := f.do(call); err != nil || out.Dropped != nil {
+		t.Errorf("%+v, %v", out, err)
+	}
+	f.handle("deepseek", reply(422, ""))
+	if out, _, err := f.do(Call{Client: provider.Messages, Model: first, Body: []byte(body)}); err == nil || len(out.Dropped) != 1 {
+		t.Errorf("rejected: %+v, %v", out, err)
 	}
 }
 

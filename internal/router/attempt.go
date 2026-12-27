@@ -1,7 +1,6 @@
 package router
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,8 +21,6 @@ import (
 
 const maxErrorBody = 64 << 10
 
-var errTimeout = errors.New("upstream timed out")
-
 // attempt is one call to one entry.
 type attempt struct {
 	router *Router
@@ -34,6 +31,7 @@ type attempt struct {
 	key      string
 	upstream provider.Format
 	hints    translate.Hints
+	dropped  []string
 	header   http.Header // of the upstream response
 
 	started bool // the sink was started
@@ -59,7 +57,7 @@ func (a *attempt) run(ctx context.Context, settings config.Settings) (*failure, 
 	if err != nil {
 		return &failure{reason: "format not supported"}, nil
 	}
-	a.hints = translated.Hints
+	a.hints, a.dropped = translated.Hints, translated.Dropped
 	if a.key, failed = a.router.key(a.ref.Provider); failed != nil {
 		return failed, nil
 	}
@@ -115,7 +113,7 @@ func (r *Router) key(providerID string) (string, *failure) {
 	}
 	key = provider.NormalizeKey(key)
 	if strings.ContainsFunc(key, unicode.IsControl) { // cannot be sent
-		return "", &failure{reason: "API key rejected", state: StateCheckKey}
+		return "", badKey(0)
 	}
 	return key, nil
 }
@@ -128,12 +126,13 @@ func (a *attempt) send(parent context.Context, url string, h http.Header, body [
 	limits := a.router.limits
 	limit := limits.total
 	if a.call.Stream {
-		limit = limits.header
+		limit = limits.connect
 	}
 	timer := time.AfterFunc(limit, func() { cancel(errTimeout) })
-	defer timer.Stop()
+	p := &phases{limits: limits, timer: timer}
+	defer p.finish()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := p.newRequest(ctx, url, body, a.call.Stream)
 	if err != nil {
 		return &failure{reason: "provider not set up"}, nil
 	}
@@ -149,13 +148,18 @@ func (a *attempt) send(parent context.Context, url string, h http.Header, body [
 		if f := statusFailure(resp.StatusCode, resp.Header, a.router.deps.Now()); f != nil {
 			return unlessStopped(parent, f)
 		}
+		p.finish()
 		timer.Reset(limits.header)
 		// A part of the body, or none, is enough: the status tells the rest.
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		return unlessStopped(parent, a.rejection(resp.StatusCode, resp.StatusCode, raw))
+		reported := provider.ParseAPIError(raw)
+		if resp.StatusCode == http.StatusBadRequest && reported.BadKey() {
+			return unlessStopped(parent, badKey(resp.StatusCode))
+		}
+		return unlessStopped(parent, a.rejection(resp.StatusCode, resp.StatusCode, reported))
 	}
 	if a.call.Stream {
-		timer.Stop()
+		p.finish()
 		return a.stream(parent, ctx, &idleReader{resp.Body, timer, limits.idle})
 	}
 	return a.whole(parent, ctx, resp.Body)
@@ -177,20 +181,6 @@ func lost(parent, ctx context.Context, status int) (*failure, error) {
 		f.reason, f.timeout = "timed out", true
 	}
 	return unlessStopped(parent, f)
-}
-
-// idleReader runs the timer only while it waits for the upstream, so a slow tool
-// does not count.
-type idleReader struct {
-	r     io.Reader
-	timer *time.Timer
-	limit time.Duration
-}
-
-func (r *idleReader) Read(p []byte) (int, error) {
-	r.timer.Reset(r.limit)
-	defer r.timer.Stop()
-	return r.r.Read(p)
 }
 
 // whole passes on a response that is not a stream.

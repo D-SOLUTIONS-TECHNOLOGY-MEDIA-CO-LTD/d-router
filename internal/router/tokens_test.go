@@ -55,6 +55,12 @@ func TestCountTokens(t *testing.T) {
 		t.Errorf("skipped entry: %s", got)
 	}
 
+	// When all are, none is asked.
+	f.settings.Main = f.settings.Main[:1]
+	if got := count("main"); got != estimate || len(f.seen("anthropic")) != calls {
+		t.Errorf("all skipped: %s", got)
+	}
+
 	var unknown *UnknownModelError
 	if _, err := f.CountTokens(context.Background(), body, "x", nil); !errors.As(err, &unknown) {
 		t.Errorf("unknown model: %v", err)

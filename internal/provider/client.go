@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,16 +101,11 @@ func statusErr(status int, body []byte) error {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return ErrBadKey
 	// Gemini answers a wrong key with 400 rather than 401.
-	case status == http.StatusBadRequest && mentionsKey(body):
+	case status == http.StatusBadRequest && ParseAPIError(body).BadKey():
 		return ErrBadKey
 	default:
 		return fmt.Errorf("provider returned HTTP %d", status)
 	}
-}
-
-func mentionsKey(body []byte) bool {
-	b := bytes.ToLower(body)
-	return bytes.Contains(b, []byte("api key")) || bytes.Contains(b, []byte("api_key_invalid"))
 }
 
 // get sends an authorized GET and reads at most maxBody bytes of the answer.

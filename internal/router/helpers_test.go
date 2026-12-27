@@ -80,8 +80,24 @@ type fixture struct {
 	servers  map[string]*httptest.Server
 
 	mu       sync.Mutex
+	upload   func(sent int) // called before each read of a request body
+	unread   bool           // handlers get the body unread
+	dial     http.RoundTripper
 	handlers map[string]http.HandlerFunc
 	requests map[string][]seen // by provider
+}
+
+type watchedBody struct {
+	io.ReadCloser
+	before func(sent int)
+	sent   int
+}
+
+func (b *watchedBody) Read(p []byte) (int, error) {
+	b.before(b.sent)
+	n, err := b.ReadCloser.Read(p)
+	b.sent += n
+	return n, err
 }
 
 type rewrite struct{ f *fixture }
@@ -92,7 +108,10 @@ func (rw rewrite) RoundTrip(r *http.Request) (*http.Response, error) {
 			u, _ := url.Parse(rw.f.servers[id].URL)
 			r = r.Clone(r.Context())
 			r.URL.Scheme, r.URL.Host = u.Scheme, u.Host
-			return http.DefaultTransport.RoundTrip(r)
+			if rw.f.upload != nil {
+				r.Body = &watchedBody{ReadCloser: r.Body, before: rw.f.upload}
+			}
+			return rw.f.dial.RoundTrip(r)
 		}
 	}
 	rw.f.t.Errorf("request to %s", r.URL.Host)
@@ -103,7 +122,7 @@ func (rw rewrite) RoundTrip(r *http.Request) (*http.Response, error) {
 func newFixture(t *testing.T, main ...string) *fixture {
 	t.Helper()
 	f := &fixture{
-		t: t, clock: &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		t: t, dial: http.DefaultTransport, clock: &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 		secrets: secrets.NewMemory(), settings: config.Default(),
 		servers: map[string]*httptest.Server{}, handlers: map[string]http.HandlerFunc{}, requests: map[string][]seen{},
 	}
@@ -111,7 +130,10 @@ func newFixture(t *testing.T, main ...string) *fixture {
 		f.settings.Providers = append(f.settings.Providers, config.Provider{ID: id, Preset: id})
 		f.secrets.Set(secrets.ProviderKey(id), "key-"+id)
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			body, _ := io.ReadAll(r.Body)
+			var body []byte
+			if !f.unread {
+				body, _ = io.ReadAll(r.Body)
+			}
 			f.mu.Lock()
 			f.requests[id] = append(f.requests[id], seen{r.URL.Path, r.Header, string(body)})
 			h := f.handlers[id]

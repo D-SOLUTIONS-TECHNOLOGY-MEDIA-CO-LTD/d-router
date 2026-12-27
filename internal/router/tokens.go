@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"unicode/utf8"
 
 	"drouter/internal/config"
@@ -21,18 +22,17 @@ const (
 
 // CountTokens answers a Messages count_tokens request. If the entry that would be
 // used first has such an endpoint it is asked, and otherwise, or if that fails, the
-// count is an estimate. The health of the entry is not changed.
+// count is an estimate. An entry that is resting is never asked. The health of the entry is not changed.
 func (r *Router) CountTokens(ctx context.Context, body []byte, model string, h http.Header) ([]byte, error) {
 	settings := r.deps.Settings()
-	refs, direct, err := resolve(settings, model)
+	refs, _, err := resolve(settings, model)
 	if err != nil {
 		return nil, err
 	}
-	for ref := range r.candidates(refs, direct) {
-		if counted := r.countUpstream(ctx, settings, ref, body, h); counted != nil {
+	if i := slices.IndexFunc(refs, r.health.usable); i >= 0 {
+		if counted := r.countUpstream(ctx, settings, refs[i], body, h); counted != nil {
 			return counted, nil
 		}
-		break
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -101,6 +101,12 @@ func estimateTokens(body []byte) (int, error) {
 		e.json(tool)
 	}
 	return e.chars/charsPerToken + e.images*imageTokens, nil
+}
+
+func text(raw []byte) string {
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
 }
 
 type estimate struct{ chars, images int }

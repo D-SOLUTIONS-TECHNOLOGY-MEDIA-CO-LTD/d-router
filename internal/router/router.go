@@ -44,6 +44,9 @@ type Outcome struct {
 	Attempts []Attempt       // the entries that failed, in order
 	Usage    translate.Usage
 	Status   int // given to Sink.Start, or of the error; 0 if cancelled before either
+	// Dropped names the request fields that the entry of Ref could not be given,
+	// never their values.
+	Dropped []string
 }
 
 // Sink receives the answer. Start is called at most once and before anything else,
@@ -67,10 +70,14 @@ type Deps struct {
 
 // limits are fields of the Router so that tests can lower them.
 type limits struct {
-	header time.Duration // until the response header of a streaming call
-	total  time.Duration // for a whole call without streaming
-	idle   time.Duration // without a byte during a stream
-	body   int64         // size of a response without streaming
+	// A streaming call until the response header:
+	connect time.Duration // until there is a connection
+	write   time.Duration // to send the request
+	header  time.Duration // from then on
+
+	total time.Duration // for a whole call without streaming
+	idle  time.Duration // without a byte during a stream
+	body  int64         // size of a response without streaming
 }
 
 // Router is safe for concurrent use.
@@ -95,7 +102,10 @@ func New(d Deps) *Router {
 		deps:   d,
 		client: client,
 		health: newHealth(d.Now),
-		limits: limits{header: 30 * time.Second, total: 10 * time.Minute, idle: 5 * time.Minute, body: 64 << 20},
+		limits: limits{
+			connect: 30 * time.Second, write: 5 * time.Minute, header: 30 * time.Second,
+			total: 10 * time.Minute, idle: 5 * time.Minute, body: 64 << 20,
+		},
 	}
 }
 
@@ -116,7 +126,7 @@ func (r *Router) Do(ctx context.Context, c Call, s Sink) (Outcome, error) {
 	var out Outcome
 	exhausted := &ExhaustedError{}
 	for ref := range r.candidates(refs, direct) {
-		generation := r.health.generation(ref.Provider)
+		mark := r.health.begin()
 		a := &attempt{router: r, call: c, sink: s, ref: ref}
 		failed, err := a.run(ctx, settings)
 		out.Usage = a.usage
@@ -125,17 +135,17 @@ func (r *Router) Do(ctx context.Context, c Call, s Sink) (Outcome, error) {
 		}
 		if failed == nil {
 			if err == nil {
-				r.health.succeed(ref)
+				r.health.succeed(ref, mark)
 			} else if !a.started {
 				out.Status = errorStatus(err)
 			}
-			out.Ref = ref
+			out.Ref, out.Dropped = ref, a.dropped
 			return out, err
 		}
-		r.health.fail(ref, generation, failed)
+		r.health.fail(ref, mark, failed)
 		out.Attempts = append(out.Attempts, Attempt{Ref: ref, Status: failed.status, Reason: failed.reason})
 		if failed.final != nil {
-			out.Ref = ref
+			out.Ref, out.Dropped = ref, a.dropped
 			if !a.started {
 				out.Status = errorStatus(failed.final)
 			}

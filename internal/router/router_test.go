@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"reflect"
 	"strings"
 	"sync"
@@ -50,11 +52,16 @@ func TestFailover(t *testing.T) {
 		{"403", 403, "", "API key rejected", StateCheckKey, forever},
 		{"402", 402, "", "payment required", StateCheckKey, forever},
 		{"404", 404, "", "model not found", StateModelUnavailable, forever},
+		{"400 for the key", 400, "", "API key rejected", StateCheckKey, forever},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s stream=%t", c.name, stream), func(t *testing.T) {
 				f := newFixture(t, first, second)
-				f.handle("deepseek", reply(c.status, `{"error":{"message":"private"}}`, "Retry-After", c.retryAfter))
+				message := "private"
+				if c.status == 400 {
+					message = "API key not valid. Please pass a valid API key."
+				}
+				f.handle("deepseek", reply(c.status, `[{"error":{"message":"`+message+`"}}]`, "Retry-After", c.retryAfter))
 				call := Call{Client: provider.Chat, Model: "main", Body: []byte(chatRequest)}
 				if stream {
 					call.Body, call.Stream = []byte(chatStream), true
@@ -123,13 +130,13 @@ func TestRetryAfter(t *testing.T) {
 func TestRejectedDoesNotMoveOn(t *testing.T) {
 	for _, status := range []int{400, 413, 422, 409, 418} {
 		f := newFixture(t, first, second)
-		f.handle("deepseek", reply(status, `{"error":{"message":"bad field zq9"}}`))
+		f.handle("deepseek", reply(status, `{"error":{"message":"bad field zq9: 'API key not valid'"},"request":"invalid api key"}`))
 		out, s, err := f.chat("main")
 		var rejected *RejectedError
 		if !errors.As(err, &rejected) || rejected.Status != status {
 			t.Fatalf("%d: err = %v", status, err)
 		}
-		if !reflect.DeepEqual(translate.ErrorBody(provider.Chat, status, "bad field zq9"), rejected.Body()) {
+		if !reflect.DeepEqual(translate.ErrorBody(provider.Chat, status, "bad field zq9: 'API key not valid'"), rejected.Body()) {
 			t.Errorf("%d: body = %s", status, rejected.Body())
 		}
 		if text := fmt.Sprintf("%v %+v %+v %v", err, err, out, f.States()); strings.Contains(text, "zq9") {
@@ -183,6 +190,101 @@ func TestConnectionErrors(t *testing.T) {
 			f.wantState(first, StateCooldown)
 		})
 	}
+}
+
+// Each step until the header has its own limit.
+func TestRequestSteps(t *testing.T) {
+	const short, long = 100 * time.Millisecond, 250 * time.Millisecond
+	slow := func(int) { time.Sleep(long) } // twice: the data and the end
+	never := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	hang := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	for _, c := range []struct {
+		name string
+		set  func(f *fixture)
+		ok   bool
+	}{
+		{"slow upload", func(f *fixture) { f.limits.connect, f.limits.header, f.upload = short, short, slow }, true},
+		{"slow upload on a used connection", func(f *fixture) {
+			f.do(Call{Client: provider.Chat, Model: "main", Body: []byte(chatStream), Stream: true})
+			f.limits.connect, f.limits.header, f.upload = short, short, slow
+		}, true},
+		{"upload too slow", func(f *fixture) { f.limits.write, f.upload = short, slow }, false},
+		{"no connection", func(f *fixture) { f.limits.connect, f.dial = short, hang }, false},
+		{"no answer", func(f *fixture) { f.limits.header = short; f.handle("deepseek", never) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, first)
+			f.handle("deepseek", streamed(chatOKStream))
+			c.set(f)
+			began := time.Now()
+			out, _, err := f.do(Call{Client: provider.Chat, Model: "main", Body: []byte(chatStream), Stream: true})
+			if c.ok {
+				if err != nil || time.Since(began) < long {
+					t.Errorf("%+v, %v", out, err)
+				}
+				return
+			}
+			if err == nil || out.Status != 504 || out.Attempts[0].Reason != "timed out" {
+				t.Errorf("%+v, %v", out, err)
+			}
+			f.wantState(first, StateCooldown)
+		})
+	}
+}
+
+// The end of the upload must not start a limit once the answer has begun.
+func TestAnswerBeforeUploadEnds(t *testing.T) {
+	f := newFixture(t, first)
+	f.limits.header = 100 * time.Millisecond
+	f.unread = true
+	answered := make(chan struct{})
+	waited := false
+	f.upload = func(sent int) {
+		if sent >= 64<<10 && !waited {
+			waited = true
+			<-answered
+		}
+	}
+	f.handle("deepseek", func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			t.Error(err)
+		}
+		io.WriteString(w, chunkText)
+		w.(http.Flusher).Flush()
+		io.Copy(io.Discard, r.Body)
+		time.Sleep(300 * time.Millisecond)
+		io.WriteString(w, chunkStop+chunkDone)
+	})
+	s := &sink{t: t, onEvent: func(n int) error {
+		if n == 1 {
+			close(answered)
+		}
+		return nil
+	}}
+	body := strings.Replace(chatStream, "hi", strings.Repeat("x", 1<<20), 1)
+	if _, err := f.Do(context.Background(), Call{Client: provider.Chat, Model: "main", Body: []byte(body), Stream: true}, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A late report about a try that was given up does not count for the next one.
+func TestStaleWriteReport(t *testing.T) {
+	fired := make(chan struct{})
+	p := &phases{limits: limits{header: 20 * time.Millisecond}, timer: time.AfterFunc(time.Hour, func() { close(fired) })}
+	io.Copy(io.Discard, p.newUpload([]byte("body")))
+	retry := p.newUpload([]byte("body"))
+	p.wrote(httptrace.WroteRequestInfo{})
+	select {
+	case <-fired:
+		t.Fatal("the wait for the header began during the upload")
+	case <-time.After(60 * time.Millisecond):
+	}
+	io.Copy(io.Discard, retry)
+	p.wrote(httptrace.WroteRequestInfo{})
+	wait(t, fired)
 }
 
 // The limit until the header does not apply to the rest of a stream.
@@ -558,6 +660,80 @@ func TestLongerStateWins(t *testing.T) {
 	f.chat("main")
 	f.clock.advance(time.Hour)
 	f.wantState(first, StateModelUnavailable)
+}
+
+// Tools run calls in parallel. A success tells nothing about what was learned after
+// its call began.
+func TestOverlappingCalls(t *testing.T) {
+	type step struct {
+		handler http.HandlerFunc
+		reset   bool
+	}
+	limited := reply(429, "", "Retry-After", "600")
+	for _, c := range []struct {
+		name   string
+		before http.HandlerFunc // recorded before the successful call begins
+		during []step
+		model  State
+		key    State
+	}{
+		{"cooldown", nil, []step{{handler: limited}}, StateCooldown, StateOK},
+		{"bad key", nil, []step{{handler: reply(401, "")}}, StateOK, StateCheckKey},
+		{"unavailable", nil, []step{{handler: reply(404, "")}}, StateModelUnavailable, StateOK},
+		{"reset and failures", nil, []step{{handler: limited}, {reset: true}, {handler: reply(401, "")}}, StateOK, StateCheckKey},
+		{"reset", nil, []step{{handler: limited}, {reset: true}}, StateOK, StateOK},
+		{"same failure again", limited, []step{{handler: reply(500, "")}}, StateCooldown, StateOK},
+		{"earlier cooldown", limited, nil, StateOK, StateOK},
+		{"earlier bad key", reply(401, ""), nil, StateOK, StateOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, first)
+			if c.before != nil {
+				f.handle("deepseek", c.before)
+				f.chat(first)
+			}
+			f.handle("deepseek", func(w http.ResponseWriter, r *http.Request) {
+				for _, s := range c.during {
+					if s.reset {
+						f.Reset("deepseek")
+						continue
+					}
+					f.handle("deepseek", s.handler)
+					f.chat(first)
+				}
+				reply(200, chatOK)(w, r)
+			})
+			if _, _, err := f.chat(first); err != nil {
+				t.Fatal(err)
+			}
+			f.wantState(first, c.model)
+			f.wantState("deepseek", c.key)
+		})
+	}
+}
+
+func TestLastResortPrefersOK(t *testing.T) {
+	f := newFixture(t, first, second, "openai/c")
+	f.health.fail(f.settings.Main[0], 0, broken(500, ""))
+	f.health.fail(f.settings.Main[2], 0, broken(500, ""))
+	if got := f.health.lastResort(f.settings.Main); got != f.settings.Main[1] {
+		t.Errorf("got %v", got)
+	}
+}
+
+// Tools take 401, 402 and 403 as a problem of their own login.
+func TestKeyStatusIsHidden(t *testing.T) {
+	for _, status := range []int{401, 402, 403} {
+		for _, model := range []string{"main", first} {
+			f := newFixture(t, first)
+			f.handle("deepseek", reply(status, ""))
+			out, _, err := f.chat(model)
+			var exhausted *ExhaustedError
+			if !errors.As(err, &exhausted) || exhausted.Status != 502 || out.Status != 502 || exhausted.Attempts[0].Status != status {
+				t.Errorf("%d %s: %+v, %v", status, model, out, err)
+			}
+		}
+	}
 }
 
 // A request sent with the old key must not mark the new one.
