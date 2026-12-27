@@ -141,13 +141,18 @@ func TestOpenFails(t *testing.T) {
 func TestCloseWhileOpening(t *testing.T) {
 	dir, _ := dataDir(t)
 	keychain := hanging{secrets.NewMemory(), make(chan struct{})}
-	s := startSession(opener(dir, keychain), nil, func() {})
+	open, late := opener(dir, keychain), make(chan struct{})
+	s := startSession(func() (*engine.Engine, error) {
+		defer close(late)
+		return open()
+	}, nil, func() {})
 	begin := time.Now()
 	s.close()
 	if d := time.Since(begin); d > time.Second {
 		t.Errorf("took %v", d)
 	}
-	close(keychain.open) // the engine that opens now is closed again
+	close(keychain.open)
+	<-late // the engine that has opened now is closed again
 	eventually(t, "a free data directory", func() bool {
 		e, err := opener(dir, secrets.NewMemory())()
 		if err != nil {
