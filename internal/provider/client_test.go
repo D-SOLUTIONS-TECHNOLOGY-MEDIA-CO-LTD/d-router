@@ -189,6 +189,29 @@ func TestRedirectToOtherHostRefused(t *testing.T) {
 	}
 }
 
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRedirectToClearTextRefused(t *testing.T) {
+	var urls []string
+	client := SameHostOnly(&http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		urls = append(urls, r.URL.String())
+		return &http.Response{
+			StatusCode: http.StatusTemporaryRedirect,
+			Header:     http.Header{"Location": {"http://api.test/models"}},
+			Body:       http.NoBody,
+			Request:    r,
+		}, nil
+	})})
+	if _, err := client.Get("https://api.test/models"); !errors.Is(err, errRedirect) {
+		t.Errorf("err = %v, want errRedirect", err)
+	}
+	if len(urls) != 1 {
+		t.Errorf("requests: %v", urls)
+	}
+}
+
 func TestRedirectSameHost(t *testing.T) {
 	s := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -217,9 +240,11 @@ func TestListModels(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 
-	empty := serve(t, reply(200, `{"data":[]}`))
-	if got, err := ListModels(context.Background(), empty.Client(), testDef(empty.URL), testKey); err != nil || len(got) != 0 {
-		t.Fatalf("empty list: %v, %v", got, err)
+	for _, body := range []string{`{"data":[]}`, `{"data":null}`} {
+		empty := serve(t, reply(200, body))
+		if got, err := ListModels(context.Background(), empty.Client(), testDef(empty.URL), testKey); err != nil || len(got) != 0 {
+			t.Errorf("%s: %v, %v", body, got, err)
+		}
 	}
 }
 
@@ -235,6 +260,7 @@ func TestListModelsErrors(t *testing.T) {
 		"server error": {status: 500, body: "echo " + testKey},
 		"not JSON":     {status: 200, body: testKey},
 		"no data":      {status: 200, body: `{"error":"` + testKey + `"}`},
+		"data scalar":  {status: 200, body: `{"data":"` + testKey + `"}`},
 		"too large":    {status: 200, body: huge},
 	} {
 		s := serve(t, reply(tc.status, tc.body))

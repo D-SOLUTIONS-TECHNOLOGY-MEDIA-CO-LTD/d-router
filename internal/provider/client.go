@@ -27,8 +27,13 @@ const (
 	maxRedirects = 10
 )
 
-// NormalizeKey trims the white space picked up when a key is pasted.
-func NormalizeKey(s string) string { return strings.TrimSpace(s) }
+// NormalizeKey trims the white space and invisible characters picked up when a key
+// is pasted.
+func NormalizeKey(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\u200b' || r == '\ufeff'
+	})
+}
 
 // Authorize adds the provider's headers to h. An empty key, as used by local
 // servers, adds no credential.
@@ -68,16 +73,17 @@ func ListModels(ctx context.Context, c *http.Client, d Definition, key string) (
 		return nil, err
 	}
 	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data json.RawMessage `json:"data"` // null is an empty list, as some local servers send
+	}
+	var models []struct {
+		ID string `json:"id"`
 	}
 	// The decoder's error can quote the body, so it is not wrapped.
-	if json.Unmarshal(body, &list) != nil || list.Data == nil {
+	if json.Unmarshal(body, &list) != nil || json.Unmarshal(list.Data, &models) != nil {
 		return nil, errors.New("provider returned an unexpected model list")
 	}
-	ids := make([]string, 0, len(list.Data))
-	for _, m := range list.Data {
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
 		// Gemini prefixes its IDs with "models/".
 		if id := strings.TrimPrefix(m.ID, "models/"); id != "" {
 			ids = append(ids, id)
@@ -121,7 +127,7 @@ func get(ctx context.Context, c *http.Client, d Definition, url, key string) (in
 	}
 	d.Authorize(req.Header, key)
 
-	resp, err := sameHostOnly(c).Do(req)
+	resp, err := SameHostOnly(c).Do(req)
 	if err != nil {
 		return 0, nil, transportErr(ctx, err)
 	}
@@ -147,9 +153,9 @@ func transportErr(ctx context.Context, err error) error {
 	}
 }
 
-// sameHostOnly returns a copy of c that does not follow a redirect to another
+// SameHostOnly returns a copy of c that does not follow a redirect to another
 // host or scheme, which could send the key elsewhere or in clear text.
-func sameHostOnly(c *http.Client) *http.Client {
+func SameHostOnly(c *http.Client) *http.Client {
 	guarded := *c
 	guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		first := via[0].URL

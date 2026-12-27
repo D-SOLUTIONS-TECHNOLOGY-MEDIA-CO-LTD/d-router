@@ -300,3 +300,68 @@ func TestReasoningWatchLimit(t *testing.T) {
 		t.Error("stored a partial message")
 	}
 }
+
+// Without an index and an ID a fragment that repeats the name may be another call,
+// so it must not replace what the first one has.
+func TestReasoningWatchKeepsFirstExtra(t *testing.T) {
+	c, _ := newTestCache(1 << 20)
+	watch(c,
+		delta(`"tool_calls":[{"id":"a","function":{"name":"f","arguments":"{}"},"extra_content":{"k":1}}]`),
+		delta(`"tool_calls":[{"function":{"name":"f"},"extra_content":{"k":2}}]`),
+	).Finish()
+	if got := string(c.Restore("p1", toolRequest("a"))); !strings.Contains(got, `"extra_content":{"k":1}`) {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestReasoningPartialEviction(t *testing.T) {
+	text := strings.Repeat("x", 1000)
+	c, _ := newTestCache(1000 + 4*(entryCost+10))
+	c.Capture("p1", toolMessage(text, "a", "b", "c"))
+	c.Capture("p1", toolMessage("y", "d"))
+	c.Capture("p1", toolMessage("z", "e"))
+	if restored(t, c, "p1", "a") != "" {
+		t.Error("a was not evicted")
+	}
+	for _, id := range []string{"b", "c"} {
+		if restored(t, c, "p1", id) != text {
+			t.Errorf("%s lost the shared reasoning", id)
+		}
+	}
+	// Four entries with keys of three bytes, the shared text once, two short ones.
+	if want := 4*(entryCost+3) + len(`""`) + len(text) + 2*len(`"y"`); c.size != want {
+		t.Errorf("size = %d, want %d", c.size, want)
+	}
+}
+
+func TestReasoningEvictionAfterRecapture(t *testing.T) {
+	text := strings.Repeat("x", 1000)
+	c, _ := newTestCache(2 * (1000 + 2*entryCost))
+	c.Capture("p1", toolMessage(text, "a"))
+	c.Capture("p1", toolMessage(text, "b"))
+	c.Capture("p1", toolMessage(text, "a")) // now newer than b
+	c.Capture("p1", toolMessage(text, "c"))
+	if restored(t, c, "p1", "b") != "" || restored(t, c, "p1", "a") != text || restored(t, c, "p1", "c") != text {
+		t.Error("b must be the one dropped")
+	}
+}
+
+func TestReasoningCopiesInput(t *testing.T) {
+	c, _ := newTestCache(1 << 20)
+	message := []byte(`{"reasoning_content":"secret","tool_calls":[{"id":"a","extra_content":{"k":"one"}}]}`)
+	c.Capture("p1", message)
+	clear(message)
+
+	w := c.Watch("p1")
+	e := dataEvents(delta(`"reasoning_content":"secret","tool_calls":[{"index":0,"id":"b","extra_content":{"k":"one"}}]`))[0]
+	w.Push(e)
+	clear(e.Data)
+	w.Finish()
+
+	for _, id := range []string{"a", "b"} {
+		got := string(c.Restore("p1", toolRequest(id)))
+		if !strings.Contains(got, `"reasoning_content":"secret"`) || !strings.Contains(got, `"extra_content":{"k":"one"}`) {
+			t.Errorf("%s: got %s", id, got)
+		}
+	}
+}

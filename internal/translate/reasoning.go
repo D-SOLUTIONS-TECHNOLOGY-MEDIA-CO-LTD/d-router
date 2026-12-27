@@ -348,7 +348,9 @@ func (w *Watcher) addCall(part chatCallPart) {
 		call.name = part.Function.Name
 		w.held += len(call.name)
 	}
-	if extra != nil {
+	// Without an index and an ID, a repeated name may belong to another call.
+	ambiguous := part.Index == nil && part.ID == "" && part.Function.Name != ""
+	if extra != nil && !(ambiguous && call.extra != nil) {
 		w.held += len(extra) - len(call.extra)
 		call.extra = extra
 	}

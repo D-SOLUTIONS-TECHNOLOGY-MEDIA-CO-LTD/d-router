@@ -126,8 +126,10 @@ func TestResolveCustomRejected(t *testing.T) {
 }
 
 func TestNormalizeKey(t *testing.T) {
-	if got := NormalizeKey(" sk-1\n"); got != "sk-1" {
-		t.Fatalf("got %q", got)
+	for _, in := range []string{" sk-1\n", "\ufeffsk-1", "\u200b sk-1 \u200b\r\n", "\n\ufeff\u200bsk-1\ufeff"} {
+		if got := NormalizeKey(in); got != "sk-1" {
+			t.Errorf("NormalizeKey(%q) = %q", in, got)
+		}
 	}
 }
 
