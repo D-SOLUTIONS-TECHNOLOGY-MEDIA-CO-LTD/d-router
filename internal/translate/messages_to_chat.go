@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -118,6 +119,10 @@ func messagesToChat(body []byte, model string) (Result, error) {
 		}
 	}
 
+	if len(out.Messages) == 0 {
+		return Result{}, invalid("messages have no content that can be translated")
+	}
+
 	if err := chatTools(&out, in, dropped); err != nil {
 		return Result{}, err
 	}
@@ -131,6 +136,14 @@ func messagesToChat(body []byte, model string) (Result, error) {
 type block struct {
 	kind string
 	object
+}
+
+// clip shortens a client-supplied name for use in an error message.
+func clip(s string) string {
+	if r := []rune(s); len(r) > 64 {
+		return string(r[:64])
+	}
+	return s
 }
 
 // contentBlocks reads content given as a string or as an array of blocks.
@@ -171,7 +184,7 @@ var providerOnly = map[string]bool{
 // history, so it is an error.
 func (b block) drop(dropped drops) error {
 	if !providerOnly[b.kind] {
-		return invalid("unsupported content block %q", b.kind)
+		return invalid("unsupported content block %q", clip(b.kind))
 	}
 	dropped[b.kind] = true
 	return nil
@@ -200,7 +213,7 @@ func (b block) part(dropped drops) (*chatPart, error) {
 		}
 		return &chatPart{Type: "image_url", ImageURL: &chatImageURL{url}}, nil
 	}
-	return nil, invalid("unsupported content block %q", b.kind)
+	return nil, invalid("unsupported content block %q", clip(b.kind))
 }
 
 func imageURL(raw json.RawMessage) (string, error) {
@@ -226,7 +239,7 @@ func imageURL(raw json.RawMessage) (string, error) {
 		}
 		return "data:" + mediaType + ";base64," + data, nil
 	}
-	return "", invalid("unsupported image source type %q", kind)
+	return "", invalid("unsupported image source type %q", clip(kind))
 }
 
 func systemMessage(out []chatMessage, content json.RawMessage, dropped drops) ([]chatMessage, error) {
@@ -258,11 +271,13 @@ func systemMessage(out []chatMessage, content json.RawMessage, dropped drops) ([
 
 // userMessages emits the tool results first, so that they directly follow the
 // assistant turn, then one user message with any result images and the rest.
+// Results of one turn may be split across consecutive user messages.
 func userMessages(out []chatMessage, content json.RawMessage, dropped drops) ([]chatMessage, error) {
 	blocks, err := contentBlocks(content)
 	if err != nil {
 		return nil, err
 	}
+	var results []chatMessage
 	var images, parts []chatPart
 	for _, b := range blocks {
 		if b.kind == "tool_result" {
@@ -270,7 +285,7 @@ func userMessages(out []chatMessage, content json.RawMessage, dropped drops) ([]
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, msg)
+			results = append(results, msg)
 			images = append(images, resultImages...)
 			continue
 		}
@@ -282,10 +297,24 @@ func userMessages(out []chatMessage, content json.RawMessage, dropped drops) ([]
 			parts = append(parts, *part)
 		}
 	}
+	out = slices.Insert(out, resultPosition(out), results...)
 	if parts = append(images, parts...); len(parts) > 0 {
 		out = append(out, chatMessage{Role: "user", Content: userContent(parts)})
 	}
 	return out, nil
+}
+
+// resultPosition is the index in out for further tool results: before the user
+// messages that trail the current tool turn, or the end outside such a turn.
+func resultPosition(out []chatMessage) int {
+	i := len(out)
+	for i > 0 && out[i-1].Role == "user" {
+		i--
+	}
+	if i > 0 && (out[i-1].Role == "tool" || out[i-1].ToolCalls != nil) {
+		return i
+	}
+	return len(out)
 }
 
 // userContent uses a plain string for text only, which every provider accepts.
@@ -402,8 +431,9 @@ func toolCall(b block, dropped drops) (chatToolCall, error) {
 	return call, nil
 }
 
-// chatTools converts tools and tool_choice. Server tools run at the original
-// provider only and are left out.
+// chatTools converts tools and tool_choice. Tools with a provider-defined type
+// are left out: server tools run at the original provider only, and client tools
+// such as bash_*, text_editor_* and computer_* have a schema only its models know.
 func chatTools(out *chatRequest, in object, dropped drops) error {
 	if raw, ok := in["tools"]; ok {
 		tools, err := parseArray(raw, "tools")
@@ -464,7 +494,7 @@ func chatTools(out *chatRequest, in object, dropped drops) error {
 		}
 		converted = map[string]any{"type": "function", "function": map[string]string{"name": name}}
 	default:
-		return invalid("unsupported tool_choice type %q", kind)
+		return invalid("unsupported tool_choice type %q", clip(kind))
 	}
 	serial, err := choice.boolean("disable_parallel_tool_use")
 	if err != nil {

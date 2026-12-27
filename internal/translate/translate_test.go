@@ -71,6 +71,8 @@ func TestMessagesToChatInvalid(t *testing.T) {
 		"trailing data":     msg(`"a"`) + `{}`,
 		"no messages":       `{"model":"m"}`,
 		"empty messages":    `{"model":"m","messages":[]}`,
+		"nothing left":      `{"model":"m","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"a"}]}]}`,
+		"only empty text":   msg(`""`),
 		"bad role":          `{"model":"m","messages":[{"role":"tool","content":"a"}]}`,
 		"content number":    msg(`1`),
 		"tool_use no id":    `{"model":"m","messages":[{"role":"assistant","content":[{"type":"tool_use","name":"a"}]}]}`,
@@ -175,7 +177,8 @@ func TestUnsupportedPair(t *testing.T) {
 
 func TestUnknownBlocksOutsideUserContent(t *testing.T) {
 	assistant := func(kind string) string {
-		return `{"model":"m","messages":[{"role":"assistant","content":[{"type":"` + kind + `","x":"private"}]}]}`
+		return `{"model":"m","messages":[{"role":"user","content":"a"},
+			{"role":"assistant","content":[{"type":"` + kind + `","x":"private"}]}]}`
 	}
 	system := func(kind string) string {
 		return `{"model":"m","system":[{"type":"` + kind + `","x":"private"}],"messages":[{"role":"user","content":"a"}]}`
@@ -196,5 +199,65 @@ func TestUnknownBlocksOutsideUserContent(t *testing.T) {
 				t.Errorf("%s %s: err = %v, Dropped = %q", where, kind, err, res.Dropped)
 			}
 		}
+	}
+}
+
+func TestSplitParallelToolResults(t *testing.T) {
+	image := `{"type":"image","source":{"type":"url","url":"http://i"}}`
+	body := `{"model":"m","messages":[
+		{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"f","input":{}},
+			{"type":"tool_use","id":"b","name":"f","input":{}},{"type":"tool_use","id":"c","name":"f","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[` + image + `]}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"2"}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":"3"},{"type":"text","text":"go"}]}]}`
+	res, err := Request(provider.Messages, provider.Chat, []byte(body), "up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(id string) string {
+		return `{"id":"` + id + `","type":"function","function":{"name":"f","arguments":"{}"}}`
+	}
+	want := `{"model":"up","messages":[
+		{"role":"assistant","tool_calls":[` + call("a") + `,` + call("b") + `,` + call("c") + `]},
+		{"role":"tool","tool_call_id":"a","content":""},
+		{"role":"tool","tool_call_id":"b","content":"2"},
+		{"role":"tool","tool_call_id":"c","content":"3"},
+		{"role":"user","content":[{"type":"image_url","image_url":{"url":"http://i"}}]},
+		{"role":"user","content":"go"}]}`
+	if !reflect.DeepEqual(decode(t, res.Body), decode(t, []byte(want))) {
+		t.Errorf("body = %s", res.Body)
+	}
+}
+
+func TestErrorsClipTypes(t *testing.T) {
+	long := strings.Repeat("é", 65)
+	for name, body := range map[string]string{
+		"block":       `{"model":"m","messages":[{"role":"user","content":[{"type":"` + long + `"}]}]}`,
+		"assistant":   `{"model":"m","messages":[{"role":"assistant","content":[{"type":"` + long + `"}]}]}`,
+		"image":       `{"model":"m","messages":[{"role":"user","content":[{"type":"image","source":{"type":"` + long + `"}}]}]}`,
+		"tool_choice": `{"model":"m","tool_choice":{"type":"` + long + `"},"messages":[{"role":"user","content":"a"}]}`,
+	} {
+		_, err := Request(provider.Messages, provider.Chat, []byte(body), "up")
+		if err == nil || strings.Count(err.Error(), "é") != 64 {
+			t.Errorf("%s: err = %v, want the type cut to 64 characters", name, err)
+		}
+	}
+}
+
+func TestToolChoiceNamesDroppedTool(t *testing.T) {
+	body := `{"model":"m","messages":[{"role":"user","content":"a"}],
+		"tools":[{"type":"bash_20250124","name":"bash"},{"name":"f","input_schema":{"type":"object"}}],
+		"tool_choice":{"type":"tool","name":"bash"}}`
+	res, err := Request(provider.Messages, provider.Chat, []byte(body), "up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"model":"up","messages":[{"role":"user","content":"a"}],
+		"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]}`
+	if !reflect.DeepEqual(decode(t, res.Body), decode(t, []byte(want))) {
+		t.Errorf("body = %s", res.Body)
+	}
+	if want := []string{"tool:bash_20250124", "tool_choice"}; !reflect.DeepEqual(res.Dropped, want) {
+		t.Errorf("Dropped = %q, want %q", res.Dropped, want)
 	}
 }
