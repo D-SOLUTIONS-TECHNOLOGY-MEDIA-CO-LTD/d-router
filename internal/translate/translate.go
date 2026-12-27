@@ -48,8 +48,9 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrInvalid}, args...)...)
 }
 
-// sameFormat changes only the model, and for Chat streams asks for usage. All
-// other bytes of the body are kept.
+// sameFormat changes only the model, and for Chat streams asks for usage. In a
+// Messages request it also drops thinking that Anthropic would reject. All other
+// bytes of the body are kept.
 func sameFormat(format provider.Format, body []byte, model string) (Result, error) {
 	members, err := scanObject(body)
 	if err != nil {
@@ -79,7 +80,78 @@ func sameFormat(format provider.Format, body []byte, model string) (Result, erro
 		}
 		set["stream_options"] = splice(options, inner, map[string][]byte{"include_usage": []byte("true")})
 	}
-	return Result{Body: splice(body, members, set)}, nil
+	var dropped []string
+	if format == provider.Messages {
+		messages, err := dropUnsigned(last["messages"])
+		if err != nil {
+			return Result{}, err
+		}
+		if messages != nil {
+			set["messages"] = messages
+			dropped = []string{"thinking"}
+		}
+	}
+	return Result{Body: splice(body, members, set), Dropped: dropped}, nil
+}
+
+// dropUnsigned removes the thinking blocks without a signature, which another
+// provider produced, and assistant messages that become empty. It returns nil when
+// there is nothing to remove. Unexpected shapes are left for the provider to judge.
+func dropUnsigned(raw []byte) ([]byte, error) {
+	var messages, kept []json.RawMessage
+	if json.Unmarshal(raw, &messages) != nil {
+		return nil, nil
+	}
+	changed := false
+	for _, message := range messages {
+		var m struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		var content, left []json.RawMessage
+		if json.Unmarshal(message, &m) != nil || m.Role != "assistant" || json.Unmarshal(m.Content, &content) != nil {
+			kept = append(kept, message)
+			continue
+		}
+		for _, item := range content {
+			var b struct{ Type, Signature string }
+			if json.Unmarshal(item, &b) != nil || b.Type != "thinking" || b.Signature != "" {
+				left = append(left, item)
+			}
+		}
+		if len(left) == len(content) {
+			kept = append(kept, message)
+			continue
+		}
+		changed = true
+		if len(left) == 0 {
+			continue
+		}
+		members, err := scanObject(message)
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, splice(message, members, map[string][]byte{"content": joinArray(left)}))
+	}
+	if !changed {
+		return nil, nil
+	}
+	if len(kept) == 0 {
+		return nil, invalid("messages have no content that can be sent to this provider")
+	}
+	return joinArray(kept), nil
+}
+
+// joinArray builds a JSON array and keeps the bytes of its items.
+func joinArray(items []json.RawMessage) []byte {
+	out := []byte("[")
+	for i, item := range items {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, item...)
+	}
+	return append(out, ']')
 }
 
 // member is the position of one value of a JSON object.

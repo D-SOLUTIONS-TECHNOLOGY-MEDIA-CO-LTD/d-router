@@ -57,40 +57,58 @@ func decodeChatReply(data []byte) (chatReply, error) {
 	return r, nil
 }
 
-func (o chatOutput) thinking() string {
-	if o.ReasoningContent != "" {
-		return o.ReasoningContent
+// read returns the reasoning and the text. The content is a string, null or an
+// array of parts; a refusal message replaces the text.
+func (o chatOutput) read() (thinking, text string, err error) {
+	thinking = o.ReasoningContent
+	if thinking == "" {
+		thinking = looseText(o.Reasoning)
 	}
-	var s string
-	_ = json.Unmarshal(o.Reasoning, &s) // anything but a string has no readable text
-	return s
-}
-
-// text joins the content, which is a string, null or an array of text parts, and
-// the refusal message that replaces it.
-func (o chatOutput) text() (string, error) {
 	if !present(o.Content) {
-		return o.Refusal, nil
+		return thinking, o.Refusal, nil
 	}
-	var s string
-	if json.Unmarshal(o.Content, &s) == nil {
-		return s + o.Refusal, nil
+	if json.Unmarshal(o.Content, &text) == nil {
+		return thinking, text + o.Refusal, nil
 	}
 	var parts []struct {
-		Type    string `json:"type"`
-		Text    string `json:"text"`
-		Refusal string `json:"refusal"`
+		Type      string          `json:"type"`
+		Text      string          `json:"text"`
+		Refusal   string          `json:"refusal"`
+		Thinking  json.RawMessage `json:"thinking"`
+		Reasoning json.RawMessage `json:"reasoning"`
 	}
 	if json.Unmarshal(o.Content, &parts) != nil {
-		return "", errContent
+		return "", "", errContent
 	}
 	for _, p := range parts {
-		if p.Type != "text" && p.Type != "refusal" {
-			return "", errContent
+		switch p.Type {
+		case "text", "refusal":
+			text += p.Text + p.Refusal
+		case "thinking", "reasoning":
+			thinking += looseText(p.Thinking) + looseText(p.Reasoning) + p.Text
+		default:
+			return "", "", errContent
 		}
-		s += p.Text + p.Refusal
 	}
-	return s + o.Refusal, nil
+	return thinking, text + o.Refusal, nil
+}
+
+// looseText reads reasoning given as a string or as an array of text parts. Any
+// other form has no readable text.
+func looseText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		for _, p := range parts {
+			s += p.Text
+		}
+	}
+	return s
 }
 
 func (o chatOutput) calls() []chatCallPart {
@@ -99,6 +117,11 @@ func (o chatOutput) calls() []chatCallPart {
 	}
 	legacy := -1 // apart from the indexes of tool_calls
 	return append(o.ToolCalls, chatCallPart{Index: &legacy, Function: *o.FunctionCall})
+}
+
+// blank reports an entry without any data, which some providers send.
+func (c chatCallPart) blank() bool {
+	return c.ID == "" && c.Function.Name == "" && strings.TrimSpace(c.Function.Arguments) == ""
 }
 
 // messagesUsage always lists every count, as clients read them unchecked.
@@ -159,15 +182,14 @@ func newToolUseBlock(id, name string, input []byte) toolUseBlock {
 	return toolUseBlock{"tool_use", id, name, input}
 }
 
-// stopReason maps a finish_reason. Some providers report "stop" after tool calls.
+// stopReason maps a finish_reason. Some providers report "stop" after tool calls,
+// or "tool_calls" without any.
 func stopReason(finish string, hasTools bool) string {
 	switch finish {
 	case "length":
 		return "max_tokens"
 	case "content_filter":
 		return "refusal"
-	case "tool_calls", "function_call":
-		return "tool_use"
 	}
 	if hasTools {
 		return "tool_use"
@@ -186,20 +208,23 @@ func chatToMessagesResponse(body []byte, model string, _ Hints) ([]byte, Usage, 
 	message, finish := in.Choices[0].Message, in.Choices[0].FinishReason
 	out := newMessagesReply(model)
 
-	if thinking := message.thinking(); thinking != "" {
-		out.Content = append(out.Content, thinkingBlock{Type: "thinking", Thinking: thinking})
-	}
-	text, err := message.text()
+	thinking, text, err := message.read()
 	if err != nil {
 		return nil, Usage{}, err
+	}
+	if thinking != "" {
+		out.Content = append(out.Content, thinkingBlock{Type: "thinking", Thinking: thinking})
 	}
 	if text != "" {
 		out.Content = append(out.Content, textBlock{"text", text})
 	}
-	calls := message.calls()
-	for i, call := range calls {
-		if finish == "length" && i == len(calls)-1 && !isObject(call.Function.Arguments) {
-			break // cut by the token limit, and input must be a complete object
+	hasTools := false
+	for _, call := range message.calls() {
+		if call.blank() {
+			continue
+		}
+		if finish == "length" && !isObject(call.Function.Arguments) {
+			continue // cut by the token limit, and input must be a complete object
 		}
 		input := []byte(strings.TrimSpace(call.Function.Arguments))
 		if len(input) == 0 {
@@ -209,9 +234,10 @@ func chatToMessagesResponse(body []byte, model string, _ Hints) ([]byte, Usage, 
 			return nil, Usage{}, errToolCall
 		}
 		out.Content = append(out.Content, newToolUseBlock(call.ID, call.Function.Name, input))
+		hasTools = true
 	}
 
-	reason := stopReason(finish, len(calls) > 0)
+	reason := stopReason(finish, hasTools)
 	out.StopReason = &reason
 	var usage Usage
 	if in.Usage != nil {

@@ -73,6 +73,8 @@ func TestMessagesToChatInvalid(t *testing.T) {
 		"empty messages":    `{"model":"m","messages":[]}`,
 		"nothing left":      `{"model":"m","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"a"}]}]}`,
 		"only empty text":   msg(`""`),
+		"only system":       `{"model":"m","system":"s","messages":[{"role":"user","content":""}]}`,
+		"system messages":   `{"model":"m","messages":[{"role":"system","content":"s"}]}`,
 		"bad role":          `{"model":"m","messages":[{"role":"tool","content":"a"}]}`,
 		"content number":    msg(`1`),
 		"tool_use no id":    `{"model":"m","messages":[{"role":"assistant","content":[{"type":"tool_use","name":"a"}]}]}`,
@@ -156,6 +158,41 @@ func TestSameFormat(t *testing.T) {
 		if res.Dropped != nil {
 			t.Errorf("%s: Dropped = %q", c.name, res.Dropped)
 		}
+	}
+}
+
+func TestUnsignedThinking(t *testing.T) {
+	request := func(messages string) string {
+		return "{ \"model\":\"a\", \"messages\" : " + messages + " , \"n\":12345678901234567890 }"
+	}
+	const signed = `{ "type":"thinking","thinking":"b","signature":"s" }`
+	const user = `{"role":"user", "content":[{"type":"thinking"}]}`
+	const plain = `{"role":"assistant","content":"x"}`
+	const empty = `{"role":"assistant","content":[]}`
+	for name, c := range map[string]struct {
+		in, want string
+		dropped  bool
+	}{
+		"nothing to drop": {"[ " + user + ", {\"role\":\"assistant\", \"content\":[ " + signed + " ]} , " + plain + "," + empty + "]",
+			"[ " + user + ", {\"role\":\"assistant\", \"content\":[ " + signed + " ]} , " + plain + "," + empty + "]", false},
+		"not an array": {`"x"`, `"x"`, false},
+		"unsigned": {`[` + user + `, {"role":"assistant", "content":[{"type":"thinking","thinking":"a"}, ` + signed +
+			`,{"type":"thinking","signature":""},{"type":"tool_use","input":{"a":12345678901234567890}}], "x":1}]`,
+			`[` + user + `,{"role":"assistant", "content":[` + signed + `,{"type":"tool_use","input":{"a":12345678901234567890}}], "x":1}]`, true},
+		"message left empty": {`[` + user + `,{"role":"assistant","content":[{"type":"thinking","signature":null}]},` + user + `]`,
+			`[` + user + `,` + user + `]`, true},
+	} {
+		res, err := Request(provider.Messages, provider.Messages, []byte(request(c.in)), "a")
+		if err != nil || string(res.Body) != request(c.want) {
+			t.Errorf("%s: err = %v, body = %s", name, err, res.Body)
+		}
+		if dropped := reflect.DeepEqual(res.Dropped, []string{"thinking"}); dropped != c.dropped || !dropped && res.Dropped != nil {
+			t.Errorf("%s: Dropped = %q", name, res.Dropped)
+		}
+	}
+	only := request(`[{"role":"assistant","content":[{"type":"thinking","thinking":"a"}]}]`)
+	if _, err := Request(provider.Messages, provider.Messages, []byte(only), "a"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("nothing left: err = %v, want ErrInvalid", err)
 	}
 }
 

@@ -119,7 +119,7 @@ func messagesToChat(body []byte, model string) (Result, error) {
 		}
 	}
 
-	if len(out.Messages) == 0 {
+	if !hasConversation(out.Messages) {
 		return Result{}, invalid("messages have no content that can be translated")
 	}
 
@@ -131,6 +131,11 @@ func messagesToChat(body []byte, model string) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Body: encoded, Dropped: dropped.names()}, nil
+}
+
+// hasConversation reports whether there is more than a system prompt.
+func hasConversation(messages []chatMessage) bool {
+	return slices.ContainsFunc(messages, func(m chatMessage) bool { return m.Role != "system" })
 }
 
 type block struct {

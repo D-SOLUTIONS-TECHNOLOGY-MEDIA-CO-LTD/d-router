@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -234,6 +235,8 @@ func TestStopReasons(t *testing.T) {
 		{chunkText, "length", "max_tokens"},
 		{chunkText, "content_filter", "refusal"},
 		{chunkText, "made_up", "end_turn"},
+		{chunkText, "tool_calls", "end_turn"},
+		{toolChunk(`{"index":0,"function":{"arguments":" "}}`), "tool_calls", "end_turn"},
 		{call, "tool_calls", "tool_use"},
 		{call, "function_call", "tool_use"},
 		{call, "stop", "tool_use"},
@@ -337,6 +340,12 @@ func TestToolCallVariants(t *testing.T) {
 			[]gotTool{{"c1", "f", `{"a":1}`}}},
 		"blank arguments": {
 			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":" "}}`},
+			[]gotTool{{"c1", "f", `{}`}}},
+		"blank fragments": {
+			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":" "}}`, `{"index":0,"function":{"arguments":"\n"}}`},
+			[]gotTool{{"c1", "f", `{}`}}},
+		"space before arguments": {
+			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":" "}}`, `{"index":0,"function":{"arguments":"{}"}}`},
 			[]gotTool{{"c1", "f", ` {}`}}},
 		"id and name repeated": {
 			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":"{"}}`,
@@ -443,6 +452,10 @@ func TestStreamedCallCutByLength(t *testing.T) {
 			[]gotTool{{"c", "f", `{}`}, {"d", "g", `{"b`}}},
 		"before the arguments": {[]string{first, `{"index":1,"id":"d","function":{"name":"g","arguments":""}}`},
 			[]gotTool{{"c", "f", `{}`}, {"d", "g", ``}}},
+		"interleaved calls": {[]string{`{"index":0,"id":"c","function":{"name":"f","arguments":"{"}}`,
+			`{"index":1,"id":"d","function":{"name":"g","arguments":"{\"b"}}`, `{"index":0,"function":{"arguments":"\"a"}}`},
+			[]gotTool{{"c", "f", `{"a`}, {"d", "g", `{"b`}}},
+		"before the name": {[]string{first, `{"index":1,"id":"d"}`}, []gotTool{{"c", "f", `{}`}}},
 	} {
 		for _, last := range []string{"[DONE]", ""} {
 			s := chatToMessagesStream()
@@ -461,12 +474,6 @@ func TestStreamedCallCutByLength(t *testing.T) {
 			}
 		}
 	}
-
-	// Only the last call can have been cut.
-	s := chatToMessagesStream()
-	pushAll(t, s, dataEvents(toolChunk(`{"index":0,"id":"c","function":{"name":"f","arguments":"{"}}`),
-		toolChunk(`{"index":1,"id":"d","function":{"name":"g","arguments":"{"}}`), length))
-	checkErrorEvent(t, "earlier call invalid", provider.Messages, s.Finish(nil))
 }
 
 func TestStreamPushErrors(t *testing.T) {
@@ -477,9 +484,11 @@ func TestStreamPushErrors(t *testing.T) {
 		"not object":   `["private"]`,
 		"truncated":    `{"choices":[{"delta":{"content":"private`,
 	}
-	check := func(what string, s Stream, client provider.Format, data string) {
+	check := func(what string, s Stream, client provider.Format, data ...string) {
 		t.Helper()
-		got, err := s.Push(sse.Event{Data: []byte(data)})
+		last := len(data) - 1
+		pushAll(t, s, dataEvents(data[:last]...))
+		got, err := s.Push(sse.Event{Data: []byte(data[last])})
 		if err == nil || got != nil || strings.Contains(err.Error(), "private") {
 			t.Errorf("%s: Push = %s, %v", what, dump(got), err)
 		}
@@ -495,6 +504,8 @@ func TestStreamPushErrors(t *testing.T) {
 			check(name+" same "+string(f), NewStream(f, f, "main", Hints{}), f, data)
 		}
 	}
+	check("call with only an id", chatToMessagesStream(), provider.Messages,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"private"}]},"finish_reason":"stop"}]}`, "[DONE]")
 	check("wrong type", chatToMessagesStream(), provider.Messages, `{"choices":"private"}`)
 	check("unknown part", chatToMessagesStream(), provider.Messages, `{"choices":[{"delta":{"content":[{"type":"private"}]}}]}`)
 	check("responses failed", NewStream(provider.Responses, provider.Responses, "main", Hints{}), provider.Responses,
@@ -517,6 +528,39 @@ func TestStreamBufferLimit(t *testing.T) {
 		if _, err := s.Push(sse.Event{Data: []byte(call(last))}); err == nil {
 			t.Errorf("%s: 18 MiB held without an error", name)
 		}
+	}
+}
+
+func TestStreamBlockLimit(t *testing.T) {
+	s := chatToMessagesStream()
+	pushAll(t, s, dataEvents(toolChunk(`{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}`)))
+	// Tiny blocks behind an open one are limited too, and cheap to count.
+	var chunk strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&chunk, `,{"index":0,"delta":{"content":"a","reasoning_content":"%d"}}`, i)
+	}
+	event := sse.Event{Data: []byte(`{"choices":[` + chunk.String()[1:] + `]}`)}
+	for range 100 {
+		if _, err := s.Push(event); err != nil {
+			return
+		}
+	}
+	t.Error("200000 blocks held without an error")
+}
+
+func TestThinkingParts(t *testing.T) {
+	const parts = `[{"type":"thinking","thinking":[{"type":"text","text":"a"}]},{"type":"reasoning","text":"b"},{"type":"text","text":"c"}]`
+	want := `[{"type":"thinking","thinking":"ab","signature":""},{"type":"text","text":"c"}]`
+	body, _, err := Response(provider.Chat, provider.Messages, []byte(`{"choices":[{"message":{"content":`+parts+`}}]}`), "main", Hints{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decode(t, body).(map[string]any)["content"]; !reflect.DeepEqual(got, decode(t, []byte(want))) {
+		t.Errorf("body = %s", body)
+	}
+	got := dump(pushAll(t, chatToMessagesStream(), dataEvents(`{"choices":[{"delta":{"content":`+parts+`}}]}`, "[DONE]")))
+	if !strings.Contains(got, `"thinking":"ab"`) || !strings.Contains(got, `"text":"c"`) {
+		t.Errorf("events:\n%s", got)
 	}
 }
 

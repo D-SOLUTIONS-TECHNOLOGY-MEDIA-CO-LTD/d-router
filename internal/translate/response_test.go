@@ -60,12 +60,28 @@ func TestResponseCallCutByLength(t *testing.T) {
 			t.Errorf("%q: body = %s", args, body)
 		}
 	}
-	if body, err := respond("length", cut("{")+","+good); err == nil {
-		t.Errorf("earlier call invalid: body = %s", body)
+	body, err := respond("length", cut("{")+`,{"function":{}},`+good+","+cut("{"))
+	if err != nil || !reflect.DeepEqual(decode(t, body).(map[string]any)["content"], want) {
+		t.Errorf("several calls cut: body = %s, err = %v", body, err)
 	}
 	for _, finish := range []string{"tool_calls", "stop", "content_filter"} {
 		if body, err := respond(finish, good+","+cut("{")); err == nil {
 			t.Errorf("%s: body = %s", finish, body)
+		}
+	}
+}
+
+func TestResponseBlankCalls(t *testing.T) {
+	for _, call := range []string{`{}`, `{"function":{"name":"","arguments":" "}}`} {
+		body, _, err := Response(provider.Chat, provider.Messages,
+			[]byte(`{"choices":[{"finish_reason":"tool_calls","message":{"content":"hi","tool_calls":[`+call+`]}}]}`), "main", Hints{})
+		if err != nil {
+			t.Errorf("%s: %v", call, err)
+			continue
+		}
+		got := decode(t, body).(map[string]any)
+		if got["stop_reason"] != "end_turn" || len(got["content"].([]any)) != 1 {
+			t.Errorf("%s: body = %s", call, body)
 		}
 	}
 }
@@ -81,6 +97,7 @@ func TestResponseErrors(t *testing.T) {
 		"bad arguments":      call(`{"name":"f","arguments":"{\"private\":"}`),
 		"arguments an array": call(`{"name":"f","arguments":"[\"private\"]"}`),
 		"no tool name":       call(`{"arguments":"{\"private\":1}"}`),
+		"only a tool id":     `{"choices":[{"message":{"tool_calls":[{"id":"private"}]}}]}`,
 		"unknown part":       `{"choices":[{"message":{"content":[{"type":"private"}]}}]}`,
 		"content number":     `{"choices":[{"message":{"content":1}}]}`,
 	} {

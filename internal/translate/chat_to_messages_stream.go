@@ -12,12 +12,16 @@ import (
 // one, and the arguments of all tool calls, which are checked at the end.
 const maxBuffered = 16 << 20
 
+// blockCost is counted for every held block, however little it contains.
+const blockCost = 512
+
 // outBlock is a content block that is not finished yet.
 type outBlock struct {
 	kind     string          // "text", "thinking" or "tool_use"
 	id, name string          // of a tool call
 	data     strings.Builder // text not emitted yet, or all arguments of a tool call
 	sent     int             // how much of data was emitted
+	filled   bool            // data holds more than white space
 	opened   bool
 	complete bool // nothing more can arrive
 	cut      bool // a tool call that the token limit ended early
@@ -34,6 +38,7 @@ type chatToMessages struct {
 	tools    map[int]*outBlock // by upstream index
 	lastTool *outBlock
 	index    int // of the first block in the queue
+	held     int // size of the queue, limited by maxBuffered
 	usage    wireUsage
 	finish   string // finish_reason
 	started  bool   // message_start was emitted
@@ -63,7 +68,7 @@ func (s *chatToMessages) Push(e sse.Event) ([]sse.Event, error) {
 		out, err = s.end()
 	} else if err = s.read(e.Data); err == nil {
 		out = s.flush(false)
-		if s.buffered() > maxBuffered {
+		if s.held > maxBuffered {
 			err = errBuffer
 		}
 	}
@@ -115,11 +120,11 @@ func (s *chatToMessages) read(data []byte) error {
 		if choice.Index != 0 {
 			continue
 		}
-		s.addText("thinking", choice.Delta.thinking())
-		text, err := choice.Delta.text()
+		thinking, text, err := choice.Delta.read()
 		if err != nil {
 			return err
 		}
+		s.addText("thinking", thinking)
 		s.addText("text", text)
 		for _, call := range choice.Delta.calls() {
 			s.addCall(call)
@@ -142,7 +147,13 @@ func (s *chatToMessages) addText(kind, text string) {
 	if last == nil || last.kind != kind {
 		last = s.add(kind)
 	}
-	last.data.WriteString(text)
+	s.write(last, text)
+}
+
+func (s *chatToMessages) write(b *outBlock, data string) {
+	b.data.WriteString(data)
+	b.filled = b.filled || strings.TrimSpace(data) != ""
+	s.held += len(data)
 }
 
 // add appends a block. That completes a text or thinking block before it, while a
@@ -153,10 +164,14 @@ func (s *chatToMessages) add(kind string) *outBlock {
 	}
 	b := &outBlock{kind: kind}
 	s.queue = append(s.queue, b)
+	s.held += blockCost
 	return b
 }
 
 func (s *chatToMessages) addCall(call chatCallPart) {
+	if call.blank() {
+		return
+	}
 	b := s.lastTool
 	if call.Index != nil {
 		b = s.tools[*call.Index]
@@ -170,11 +185,13 @@ func (s *chatToMessages) addCall(call chatCallPart) {
 	s.lastTool = b
 	if b.id == "" {
 		b.id = call.ID
+		s.held += len(b.id)
 	}
 	if b.name == "" {
 		b.name = call.Function.Name
+		s.held += len(b.name)
 	}
-	b.data.WriteString(call.Function.Arguments)
+	s.write(b, call.Function.Arguments)
 }
 
 // startsNewCall recognizes a further call from providers that send calls without
@@ -200,14 +217,6 @@ func isObject(s string) bool {
 	return strings.HasSuffix(strings.TrimSpace(s), "}") && checkObject([]byte(s)) == nil
 }
 
-func (s *chatToMessages) buffered() int {
-	n := 0
-	for _, b := range s.queue {
-		n += len(b.id) + len(b.name) + b.data.Len()
-	}
-	return n
-}
-
 // flush emits what the order of the blocks allows; final closes all of them. A
 // tool call waits for its name, and for its ID until none can come any more.
 func (s *chatToMessages) flush(final bool) []sse.Event {
@@ -227,6 +236,7 @@ func (s *chatToMessages) flush(final bool) []sse.Event {
 		}))
 		s.index++
 		s.queue = s.queue[1:]
+		s.held -= blockCost + len(b.id) + len(b.name) + b.data.Len()
 	}
 	return out
 }
@@ -250,8 +260,13 @@ func (s *chatToMessages) emit(out []sse.Event, b *outBlock) []sse.Event {
 			"type": "content_block_start", "index": s.index, "content_block": empty,
 		}))
 	}
-	if b.kind == "tool_use" && b.complete && !b.cut && strings.TrimSpace(b.data.String()) == "" {
-		b.data.WriteString("{}") // a call without arguments
+	if b.kind == "tool_use" && !b.filled {
+		if !b.complete || b.cut {
+			return out // white space is held until it is known what follows
+		}
+		s.held -= b.data.Len()
+		b.data.Reset()
+		s.write(b, "{}") // a call without arguments
 	}
 	text := b.data.String()[b.sent:]
 	if text == "" {
@@ -260,6 +275,7 @@ func (s *chatToMessages) emit(out []sse.Event, b *outBlock) []sse.Event {
 	if b.kind == "tool_use" {
 		b.sent = b.data.Len()
 	} else {
+		s.held -= b.data.Len()
 		b.data.Reset()
 	}
 	var delta map[string]string
@@ -290,18 +306,17 @@ func (s *chatToMessages) start(out []sse.Event) []sse.Event {
 
 // end closes all blocks and the message. Tool calls stay in the queue until here,
 // so every one of them is checked, also those that were already streamed. When the
-// token limit cuts the last call, its partial arguments go out with max_tokens, as
-// the native API does.
+// token limit cuts calls, their partial arguments go out with max_tokens, as the
+// native API does.
 func (s *chatToMessages) end() ([]sse.Event, error) {
 	var kept []*outBlock
 	for _, b := range s.queue {
 		if b.kind == "tool_use" {
-			b.cut = b == s.lastTool && s.finish == "length" && !isObject(b.data.String())
-			blank := strings.TrimSpace(b.data.String()) == ""
-			if b.name == "" && blank {
-				continue // an entry without any data
+			b.cut = s.finish == "length" && !isObject(b.data.String())
+			if b.cut && b.name == "" {
+				continue // cut before anything the client could use
 			}
-			if b.name == "" || !blank && !b.cut && !isObject(b.data.String()) {
+			if b.name == "" || b.filled && !b.cut && !isObject(b.data.String()) {
 				return nil, errToolCall
 			}
 		}
