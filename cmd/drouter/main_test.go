@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -83,8 +84,26 @@ func (c *cli) run(stdin string, args ...string) result {
 	return c.runWith(c.Context(), stdin, args...)
 }
 
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 func (c *cli) runWith(ctx context.Context, stdin string, args ...string) result {
-	var out, errs bytes.Buffer
+	var out bytes.Buffer
+	var errs lockedBuffer // the log of the engine writes to it as well
 	code := run(ctx, c.args(args), strings.NewReader(stdin), &out, &errs)
 	return result{code, out.String(), errs.String()}
 }
