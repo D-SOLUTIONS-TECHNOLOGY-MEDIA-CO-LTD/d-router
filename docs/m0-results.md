@@ -2,9 +2,13 @@
 
 Kế hoạch: [2026-12-27-m0-macos-spike.md](superpowers/plans/2026-12-27-m0-macos-spike.md). Mã thử nằm trên nhánh `m0-spike`, không merge.
 
-**Trạng thái: chưa xong.** Còn B3 (app không còn chạy sau hơn 5 phút, chưa rõ nguyên nhân) và một phần B2.
+**Kết luận: giữ Wails 3.** Chủ dự án chốt ngày 2026-12-27. Các phép thử có thể khiến dự án đổi vỏ (A0, A1, A2, B1, phần tự chạy của B2) đều đạt.
 
-**Kết luận tạm:** chưa có lý do bỏ Wails 3. Quyết định cuối cần B3.
+Chuyển sang M2, đo trên D-Router thật:
+
+- Stream 10 phút khi dùng pin (B3). Nếu không đạt: đặt `NSAppSleepDisabled`; nếu vẫn không đạt thì tách engine thành tiến trình riêng.
+- `atLogin` sau khi đăng nhập, và trạng thái tự chạy sau khi tắt trong Mục đăng nhập (B2). Nếu không đạt: app luôn khởi động im lặng ở thanh menu.
+- Ký Developer ID và notarize (C1-C3), khi có tài khoản Apple Developer. Cần trước khi phát hành công khai.
 
 Phần A chạy trên GitHub Actions, macOS 26.7.3, Apple Silicon, app ký ad-hoc: [lần chạy 52126938583](https://github.com/D-SOLUTIONS-TECHNOLOGY-MEDIA-CO-LTD/d-router/actions/runs/52126938583).
 
@@ -29,7 +33,7 @@ Phần A chạy trên GitHub Actions, macOS 26.7.3, Apple Silicon, app ký ad-ho
 | A14 | Bật, tắt tự chạy | Đạt, qua `SMAppService`. Mở bằng tay thì `atLogin` là false, đúng; trường hợp true chờ B2 |
 | B1 | Cửa sổ, icon trên máy thật | Đạt theo quan sát của chủ dự án |
 | B2 | Tự chạy sau khi đăng nhập lại | App tự chạy, theo quan sát của chủ dự án. Chưa có số đo `atLogin` sau đăng nhập, và chưa thử tắt trong Mục đăng nhập |
-| B3 | Stream 10 phút khi dùng pin | **Chưa kết luận:** 333 sự kiện, khoảng cách lớn nhất 1,02 giây, sau đó app không còn trả lời. Không phải kiểu chậm dần của App Nap |
+| B3 | Stream 10 phút khi dùng pin | **Chưa đo được:** 333 sự kiện, khoảng cách lớn nhất 1,02 giây, rồi chủ dự án thoát app. Máy đang cắm sạc |
 | B4 | Cập nhật và Keychain | Đạt: bản 0.0.2 chạy, đọc lại được secret |
 | B5 | Mở thẳng từ `.dmg` | macOS chạy app từ một đường dẫn tạm chỉ đọc (App Translocation). Bật tự chạy vẫn báo thành công. Cập nhật báo lỗi `read-only file system` |
 | C1-C3 | Developer ID, notarize | **Chưa chạy:** chủ dự án chưa có tài khoản Apple Developer |
