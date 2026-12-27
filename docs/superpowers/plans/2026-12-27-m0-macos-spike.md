@@ -154,11 +154,11 @@ static void watchLaunch(void) {
 
 ### Task 4: Những việc cần máy Mac thật
 
-**Files:** Create: `spike/m0/check/dmg.sh`, `spike/m0/README.md`
+**Files:** Create: `spike/m0/check/dmg.sh`, `spike/m0/check/mac.sh`, `spike/m0/README.md`
 
 - [ ] **Step 1: `dmg.sh`.** Từ `bin/m0.app` universal, tạo `.dmg` bằng `wails3 tool package --format dmg` với tham số như task `create:dmg` của mẫu. Không dùng `darwin:package:dmg`, vì task đó chỉ build một kiến trúc. A13: `lipo -archs` in cả hai kiến trúc, `vtool -show-build` ghi `minos 13.0`, ghi lại kích thước.
 
-- [ ] **Step 2: Viết `README.md`** cho chủ dự án: tải artifact `.dmg` từ lần chạy CI, từng bước bấm gì, thấy gì thì ghi gì. Không yêu cầu cài Go hay Node. Khoảng 20 phút, chưa tính 10 phút chờ B3.
+- [ ] **Step 2: Viết `README.md`** cho chủ dự án: tải artifact từ lần chạy CI, từng bước bấm gì, thấy gì thì ghi gì. Cần Xcode Command Line Tools (có `python3`), không cần Go hay Node. Artifact gồm `.dmg` 0.0.1, thư mục cập nhật 0.0.2 đã ký kèm manifest, và `check/mac.sh` chạy B3, B4 bằng một lệnh. App chưa có Developer ID nên macOS sẽ chặn lần mở đầu; README chỉ cách cho phép trong Cài đặt hệ thống > Quyền riêng tư & Bảo mật.
 
 | Mã | Việc | Đạt khi |
 |---|---|---|
