@@ -315,6 +315,29 @@ func TestToolCallVariants(t *testing.T) {
 			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":"{}"}}`,
 				`{"index":0,"id":"c2","function":{"name":"f","arguments":"{\"b\":2}"}}`},
 			[]gotTool{{"c1", "f", `{}`}, {"c2", "f", `{"b":2}`}}},
+		"names differ, no ids": {
+			[]string{`{"index":0,"function":{"name":"f","arguments":"{\"a\":1}"}}`,
+				`{"index":0,"id":"","function":{"name":"g","arguments":"{\"b\":2}"}}`},
+			[]gotTool{{"toolu_", "f", `{"a":1}`}, {"toolu_", "g", `{"b":2}`}}},
+		"no index, only second has an id": {
+			[]string{`{"function":{"name":"f","arguments":"{}"}}`, `{"id":"c2","function":{"name":"f","arguments":"{}"}}`},
+			[]gotTool{{"toolu_", "f", `{}`}, {"c2", "f", `{}`}}},
+		"same name, two complete calls": {
+			[]string{`{"index":0,"function":{"name":"f","arguments":"{\"a\":1}"}}`,
+				`{"index":0,"function":{"name":"f","arguments":"{\"a\":"}}`, `{"index":0,"function":{"arguments":"2}"}}`},
+			[]gotTool{{"toolu_", "f", `{"a":1}`}, {"toolu_", "f", `{"a":2}`}}},
+		"name repeated on every fragment": {
+			[]string{`{"index":0,"function":{"name":"f","arguments":"{\"a\":{\"b\":\"}"}}`,
+				`{"index":0,"function":{"name":"f","arguments":"\"}"}}`, `{"index":0,"function":{"name":"f","arguments":"}"}}`,
+				`{"index":0,"function":{"name":"f","arguments":""}}`},
+			[]gotTool{{"toolu_", "f", `{"a":{"b":"}"}}`}}},
+		"name repeated, no index": {
+			[]string{`{"function":{"name":"f","arguments":"{\"a\""}}`, `{"function":{"name":"f","arguments":":1}"}}`,
+				`{"id":"c1","function":{"name":"f"}}`},
+			[]gotTool{{"c1", "f", `{"a":1}`}}},
+		"blank arguments": {
+			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":" "}}`},
+			[]gotTool{{"c1", "f", ` {}`}}},
 		"id and name repeated": {
 			[]string{`{"index":0,"id":"c1","function":{"name":"f","arguments":"{"}}`,
 				`{"index":0,"id":"c1","function":{"name":"f","arguments":"}"}}`},
@@ -377,6 +400,36 @@ func TestToolWithoutNameFails(t *testing.T) {
 	checkErrorEvent(t, "nameless", provider.Messages, s.Finish(err))
 }
 
+func TestInvalidStreamedArguments(t *testing.T) {
+	for name, calls := range map[string][]string{
+		"truncated":    {`{"index":0,"id":"c","function":{"name":"f","arguments":"{\"a\":"}}`},
+		"not JSON":     {`{"index":0,"id":"c","function":{"name":"f","arguments":"{a}"}}`},
+		"not object":   {`{"index":0,"id":"c","function":{"name":"f","arguments":"[1]"}}`},
+		"trailing":     {`{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}`, `{"index":0,"function":{"arguments":"{}"}}`},
+		"queued block": {`{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}`, `{"index":1,"id":"d","function":{"name":"g","arguments":"{"}}`},
+	} {
+		for _, finish := range []string{"tool_calls", "length"} {
+			chunks := []string{}
+			for _, c := range calls {
+				chunks = append(chunks, toolChunk(c))
+			}
+			chunks = append(chunks, `{"choices":[{"delta":{},"finish_reason":"`+finish+`"}]}`)
+
+			s := chatToMessagesStream()
+			pushAll(t, s, dataEvents(chunks...))
+			got, err := s.Push(sse.Event{Data: []byte("[DONE]")})
+			if err == nil || got != nil {
+				t.Errorf("%s, %s: Push([DONE]) = %s, %v", name, finish, dump(got), err)
+			}
+			checkErrorEvent(t, name, provider.Messages, s.Finish(err))
+
+			s = chatToMessagesStream()
+			pushAll(t, s, dataEvents(chunks...))
+			checkErrorEvent(t, name+" without [DONE]", provider.Messages, s.Finish(nil))
+		}
+	}
+}
+
 func TestStreamPushErrors(t *testing.T) {
 	bad := map[string]string{
 		"error object": `{"error":{"message":"private","code":500}}`,
@@ -412,16 +465,19 @@ func TestStreamPushErrors(t *testing.T) {
 
 func TestStreamBufferLimit(t *testing.T) {
 	big := strings.Repeat("a", 6<<20)
-	s := chatToMessagesStream()
-	pushAll(t, s, dataEvents(toolChunk(`{"index":0,"id":"c","function":{"name":"f","arguments":"{"}}`)))
-	// Arguments of the open call are passed on, so they do not count.
-	for range 4 {
-		pushAll(t, s, dataEvents(toolChunk(`{"index":0,"function":{"arguments":"`+big+`"}}`)))
+	call := func(index string) string {
+		return toolChunk(`{"index":` + index + `,"id":"c` + index + `","function":{"name":"f","arguments":"` + big + `"}}`)
 	}
-	second := toolChunk(`{"index":1,"id":"d","function":{"name":"g","arguments":"` + big + `"}}`)
-	pushAll(t, s, dataEvents(second, second))
-	if _, err := s.Push(sse.Event{Data: []byte(second)}); err == nil {
-		t.Error("18 MiB buffered without an error")
+	for name, last := range map[string]string{"one call": "0", "queued call": "1"} {
+		s := chatToMessagesStream()
+		// Text that was passed on is not held and does not count.
+		for range 3 {
+			pushAll(t, s, dataEvents(`{"choices":[{"delta":{"content":"`+big+`"}}]}`))
+		}
+		pushAll(t, s, dataEvents(call("0"), call(last)))
+		if _, err := s.Push(sse.Event{Data: []byte(call(last))}); err == nil {
+			t.Errorf("%s: 18 MiB held without an error", name)
+		}
 	}
 }
 

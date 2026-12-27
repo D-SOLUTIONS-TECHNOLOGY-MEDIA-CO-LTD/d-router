@@ -16,6 +16,10 @@ import (
 type Usage struct{ In, Out int }
 
 // Stream translates the events of one upstream response.
+//
+// Events returned while HasContent is false, as in a passed-through stream, must
+// be held by the caller and sent on once there is content or the stream ends
+// normally. Until then it can discard them and switch to another provider.
 type Stream interface {
 	// Push translates one upstream event. After an error the stream is dead and
 	// the caller ends it with Finish(err). Errors never quote the upstream.

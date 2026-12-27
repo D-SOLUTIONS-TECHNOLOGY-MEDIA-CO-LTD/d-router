@@ -8,15 +8,16 @@ import (
 	"drouter/internal/sse"
 )
 
-// maxBuffered bounds the content held back while an earlier block is open.
+// maxBuffered bounds the content held in memory: blocks that wait behind an open
+// one, and the arguments of all tool calls, which are checked at the end.
 const maxBuffered = 16 << 20
 
 // outBlock is a content block that is not finished yet.
 type outBlock struct {
-	kind     string // "text", "thinking" or "tool_use"
-	id, name string // of a tool call
-	pending  strings.Builder
-	sent     bool // some of the content was emitted
+	kind     string          // "text", "thinking" or "tool_use"
+	id, name string          // of a tool call
+	data     strings.Builder // text not emitted yet, or all arguments of a tool call
+	sent     int             // how much of data was emitted
 	opened   bool
 	complete bool // nothing more can arrive
 }
@@ -140,7 +141,7 @@ func (s *chatToMessages) addText(kind, text string) {
 	if last == nil || last.kind != kind {
 		last = s.add(kind)
 	}
-	last.pending.WriteString(text)
+	last.data.WriteString(text)
 }
 
 // add appends a block. That completes a text or thinking block before it, while a
@@ -172,25 +173,36 @@ func (s *chatToMessages) addCall(call chatCallPart) {
 	if b.name == "" {
 		b.name = call.Function.Name
 	}
-	b.pending.WriteString(call.Function.Arguments)
+	b.data.WriteString(call.Function.Arguments)
 }
 
-// startsNewCall recognizes a further call from providers that send whole calls
-// without an index, or all with the same one.
+// startsNewCall recognizes a further call from providers that send calls without
+// an index, or all with the same one. Without IDs to compare, a different name
+// starts a call, and so do more arguments after a complete object. A provider may
+// also repeat the name on every fragment of one call.
 func startsNewCall(b *outBlock, call chatCallPart) bool {
-	if call.Function.Name == "" {
-		return false
+	name := call.Function.Name
+	switch {
+	case name == "" || b.name == "":
+		return name != "" && b.id != "" && call.ID != "" && b.id != call.ID
+	case b.id != "" && call.ID != "":
+		return b.id != call.ID
+	case name != b.name:
+		return true
 	}
-	if call.ID == "" {
-		return call.Index == nil
-	}
-	return b.id != "" && b.id != call.ID
+	return strings.TrimSpace(call.Function.Arguments) != "" && isObject(b.data.String())
+}
+
+// isObject reports whether s is one complete JSON object. The check of the last
+// byte avoids a full scan for most fragments.
+func isObject(s string) bool {
+	return strings.HasSuffix(strings.TrimSpace(s), "}") && checkObject([]byte(s)) == nil
 }
 
 func (s *chatToMessages) buffered() int {
 	n := 0
 	for _, b := range s.queue {
-		n += len(b.id) + len(b.name) + b.pending.Len()
+		n += len(b.id) + len(b.name) + b.data.Len()
 	}
 	return n
 }
@@ -237,15 +249,18 @@ func (s *chatToMessages) emit(out []sse.Event, b *outBlock) []sse.Event {
 			"type": "content_block_start", "index": s.index, "content_block": empty,
 		}))
 	}
-	text := b.pending.String()
-	b.pending.Reset()
-	if text == "" && b.kind == "tool_use" && b.complete && !b.sent {
-		text = "{}" // a call without arguments
+	if b.kind == "tool_use" && b.complete && strings.TrimSpace(b.data.String()) == "" {
+		b.data.WriteString("{}") // a call without arguments
 	}
+	text := b.data.String()[b.sent:]
 	if text == "" {
 		return out
 	}
-	b.sent = true
+	if b.kind == "tool_use" {
+		b.sent = b.data.Len()
+	} else {
+		b.data.Reset()
+	}
 	var delta map[string]string
 	switch b.kind {
 	case "text":
@@ -272,15 +287,19 @@ func (s *chatToMessages) start(out []sse.Event) []sse.Event {
 	}))
 }
 
-// end closes all blocks and the message.
+// end closes all blocks and the message. Tool calls stay in the queue until here,
+// so every one of them is checked, also those that were already streamed.
 func (s *chatToMessages) end() ([]sse.Event, error) {
 	var kept []*outBlock
 	for _, b := range s.queue {
-		if b.kind == "tool_use" && b.name == "" {
-			if b.pending.Len() > 0 {
+		if b.kind == "tool_use" {
+			blank := strings.TrimSpace(b.data.String()) == ""
+			if b.name == "" && blank {
+				continue // an entry without any data
+			}
+			if b.name == "" || !blank && !isObject(b.data.String()) {
 				return nil, errToolCall
 			}
-			continue // an entry without any data
 		}
 		kept = append(kept, b)
 	}
