@@ -73,11 +73,17 @@ func (e *Engine) configured(id string) (p config.Provider, found, moving bool) {
 	return config.Provider{}, false, false
 }
 
-// keyFor is how the router reads a key. It returns one only if p is still set up like
-// that, so a key never goes to an address it was not given for. No lock is held while
-// the keychain is read, which can take long; if something changed meanwhile, the key
-// is read again.
-func (e *Engine) keyFor(p config.Provider) (string, error) {
+// setup is a provider together with its key.
+type setup struct {
+	provider config.Provider
+	found    bool // false: not set up, and the rest is empty
+	moving   bool
+	key      storedKey
+}
+
+// setupOf reads both as they belong together. No lock is held while the keychain is
+// read, which can take long; if something changed meanwhile, both are read again.
+func (e *Engine) setupOf(id string) (setup, error) {
 	version := func() int {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -85,14 +91,31 @@ func (e *Engine) keyFor(p config.Provider) (string, error) {
 	}
 	for {
 		before := version()
-		if now, found, moving := e.configured(p.ID); !found || moving || now != p {
-			return "", router.ErrProviderChanged
+		var s setup
+		if s.provider, s.found, s.moving = e.configured(id); !s.found {
+			return setup{}, nil
 		}
-		key, err := e.secrets.Get(secrets.ProviderKey(p.ID))
+		var err error
+		s.key, err = e.providerKey(id)
 		if version() == before {
-			return key, err
+			return s, err
 		}
 	}
+}
+
+// keyFor is how the router reads a key. It returns one only if p is still set up like
+// that, so a key never goes to an address it was not given for.
+func (e *Engine) keyFor(p config.Provider) (string, error) {
+	s, err := e.setupOf(p.ID)
+	switch {
+	case !s.found || s.moving || s.provider != p:
+		return "", router.ErrProviderChanged
+	case err != nil:
+		return "", err
+	case !s.key.found:
+		return "", secrets.ErrNotFound
+	}
+	return s.key.value, nil
 }
 
 // put adds p, or replaces the provider with its ID.
@@ -134,28 +157,18 @@ func (e *Engine) setProviderKey(id string, key storedKey) error {
 	return nil
 }
 
-// reusable is what an update without a key relies on.
-type reusable struct {
-	provider config.Provider
-	found    bool
-	key      storedKey
-}
-
-// reuse returns the stored key for an update of p without one. A key that was left
-// behind by a removed provider is not used, nor is one given for another address.
-func (e *Engine) reuse(p config.Provider) (reusable, error) {
-	now, found, moving := e.configured(p.ID)
-	if !found {
-		return reusable{}, nil
-	}
-	key, err := e.providerKey(p.ID)
+// reuse returns what an update of p without a key relies on, with the stored key. One
+// that was left behind by a removed provider is not used, nor is one given for
+// another address.
+func (e *Engine) reuse(p config.Provider) (setup, error) {
+	s, err := e.setupOf(p.ID)
 	if err != nil {
-		return reusable{}, err
+		return setup{}, err
 	}
-	if key.value != "" && (moving || now != p) {
-		return reusable{}, errors.New("enter the API key again: the stored one was given for another address")
+	if s.key.value != "" && (s.moving || s.provider != p) {
+		return setup{}, errors.New("enter the API key again: the stored one was given for another address")
 	}
-	return reusable{now, true, key}, nil
+	return s, nil
 }
 
 // AddProvider checks the key with the provider and saves both. A known ID changes
@@ -179,7 +192,7 @@ func (e *Engine) AddProvider(ctx context.Context, p config.Provider, key string)
 
 	key = provider.NormalizeKey(key)
 	keep := key == ""
-	var kept reusable
+	var kept setup
 	if keep {
 		if kept, err = e.reuse(p); err != nil {
 			return err

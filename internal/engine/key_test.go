@@ -91,6 +91,27 @@ func TestNewAddressNeedsKey(t *testing.T) {
 	}
 }
 
+// The provider moves after an update without a key has compared the address, and
+// before it reads the key.
+func TestMoveBeforeKeyIsReused(t *testing.T) {
+	f := newFixture(t)
+	first, second := newRecorder(t), newRecorder(t)
+	f.add("up", first.url)
+	f.secrets.beforeGet = func() {
+		f.secrets.mu.Lock()
+		f.secrets.beforeGet = nil
+		f.secrets.mu.Unlock()
+		if err := f.AddProvider(t.Context(), custom("up", second.url), "sk-second-key"); err != nil {
+			t.Error(err)
+		}
+	}
+	if f.AddProvider(t.Context(), custom("up", first.url), "") == nil {
+		t.Error("the update succeeded")
+	}
+	first.want(t, providerKey)
+	second.want(t, "sk-second-key")
+}
+
 // What an update without a key relies on must not change during the check.
 func TestChangeDuringUpdate(t *testing.T) {
 	for name, change := range map[string]func(*fixture) error{
