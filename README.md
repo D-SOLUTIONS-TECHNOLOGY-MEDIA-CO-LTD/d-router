@@ -68,7 +68,7 @@ Nếu tắt `serve` mà không ngắt kết nối, công cụ sẽ báo lỗi ch
 
 ### Chưa kiểm chứng
 
-Đã thử trên Linux với nhà cung cấp giả lập: Claude Code, Codex và OpenCode sửa được file qua D-Router. **Chưa thử** với API key và nhà cung cấp thật, trên macOS và Windows, và với kho khóa thật của hệ điều hành. Chi tiết: [docs/m1-verification.md](docs/m1-verification.md).
+Đã thử trên Linux: Claude Code, Codex và OpenCode sửa được file qua D-Router với DeepSeek và OpenRouter thật. **Chưa thử** gọi trực tiếp Anthropic, OpenAI, Gemini bằng key thật; chưa chạy trên máy macOS và Windows thật, và chưa dùng kho khóa thật của hệ điều hành. Chi tiết: [docs/m1-verification.md](docs/m1-verification.md).
 
 ## Dự kiến có trong bản đầu
 

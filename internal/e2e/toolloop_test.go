@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -92,15 +93,21 @@ func (r *recorder) hosts() (all []string) {
 func (r *recorder) lost(field string) (n int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	mark := []byte(`"` + field + `"`)
+	filled := filledField(field)
 	for i := range len(r.calls) - 1 {
 		answer := r.calls[i].response.Bytes()
 		called := bytes.Contains(answer, []byte(`"tool_calls"`)) || bytes.Contains(answer, []byte(`"tool_use"`))
-		if called && bytes.Contains(answer, mark) && !bytes.Contains(r.calls[i+1].request, mark) {
+		if called && filled.Match(answer) && !filled.Match(r.calls[i+1].request) {
 			n++
 		}
 	}
 	return n
+}
+
+// filledField matches a field with content. Without reasoning, an answer or a request
+// can have the field too, as null or empty.
+func filledField(field string) *regexp.Regexp {
+	return regexp.MustCompile(`"` + field + `":\s*(\{|"[^"])`)
 }
 
 func (f *fixture) liveTool(format provider.Format, stream bool) *conversation {

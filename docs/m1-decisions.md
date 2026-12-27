@@ -15,6 +15,8 @@ Các quyết định dưới đây được đưa ra trong lúc làm M1, khi b�
 | Thêm `Hints` để dịch hai chiều tool dạng `custom` của Codex | Không mất thông tin khi dịch về | Đổi chữ ký hàm nội bộ |
 | Bộ nhớ đệm suy luận theo dõi luồng qua `Watch` | Lấy dữ liệu mà không làm chậm stream | Không ảnh hưởng người dùng |
 | Còn lại chỉ system prompt thì coi là request không hợp lệ | Không có hội thoại để gửi | Công cụ nhận 400 |
+| DeepSeek: điền `reasoning_content` rỗng khi thiếu | DeepSeek từ chối vòng tool do nhà cung cấp khác bắt đầu | Địa chỉ tùy chỉnh trỏ tới DeepSeek không được áp dụng |
+| OpenRouter: dùng endpoint Messages cho model `anthropic/`, Chat cho model khác | Giữ nguyên thinking và cache của Claude Code; model khác từ chối một số tool | Model khác không dùng được tính năng riêng của Messages |
 
 ## Chuyển khi lỗi
 
@@ -72,8 +74,7 @@ Các quyết định dưới đây được đưa ra trong lúc làm M1, khi b�
 
 ### Trước khi coi M1 là xong
 
-- Claude Code và Codex sửa được file qua ít nhất hai nhà cung cấp thật.
-- Chạy test `live`, gồm: mất dữ liệu suy luận khi khởi động lại hoặc chuyển nhà cung cấp giữa vòng tool (Gemini, DeepSeek, Anthropic); `temperature` cùng `top_p`; endpoint Messages của OpenRouter.
+- Chạy test `live` trực tiếp với Anthropic, OpenAI và Gemini (đã chạy với DeepSeek và OpenRouter), nhất là vòng tool thiếu dữ liệu suy luận của Gemini.
 - Trên Mac thật: Keychain (gồm giá trị rỗng), cổng bị ứng dụng khác chiếm ở `0.0.0.0:20777`, đóng cửa sổ Terminal.
 - Codex: cách xử lý sự kiện `error` so với `response.failed`; sub-agent (`agent_message`) chưa được hỗ trợ.
 

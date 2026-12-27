@@ -167,6 +167,43 @@ func TestMaxTokensName(t *testing.T) {
 	}
 }
 
+// OpenRouter takes Messages for all models, but not all that Claude Code sends.
+func TestOpenRouterFormats(t *testing.T) {
+	for _, c := range []struct {
+		client     provider.Format
+		model, end string
+	}{
+		{provider.Messages, "anthropic/claude-x", "/messages"},
+		{provider.Messages, "~anthropic/claude-latest", "/messages"},
+		{provider.Messages, "openai/gpt-x", "/chat/completions"},
+		{provider.Chat, "anthropic/claude-x", "/chat/completions"},
+		{provider.Responses, "anthropic/claude-x", "/chat/completions"},
+	} {
+		f := newFixture(t, "openrouter/"+c.model)
+		body := map[provider.Format]string{provider.Messages: messagesRequest,
+			provider.Chat:      `{"model":"main","messages":[{"role":"user","content":"x"}]}`,
+			provider.Responses: `{"model":"main","input":"x"}`}[c.client]
+		f.do(Call{Client: c.client, Model: "main", Body: []byte(body)})
+		if got := f.seen("openrouter")[0].path; got != "/api/v1"+c.end {
+			t.Errorf("%s, %s: sent to %s, want %s", c.client, c.model, got, c.end)
+		}
+	}
+}
+
+// A tool loop that another provider began has no reasoning of DeepSeek.
+func TestForeignToolLoop(t *testing.T) {
+	const body = `{"model":"main","max_tokens":10,"messages":[{"role":"user","content":"x"},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"foreign","name":"read","input":{}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"foreign","content":"y"}]}]}`
+	for id, want := range map[string]bool{"deepseek": true, "openrouter": false} {
+		f := newFixture(t, id+"/a")
+		f.do(Call{Client: provider.Messages, Model: "main", Body: []byte(body)})
+		if got := strings.Contains(f.seen(id)[0].body, `"reasoning_content":""`); got != want {
+			t.Errorf("%s: empty reasoning_content %v, want %v", id, got, want)
+		}
+	}
+}
+
 func errorBody(t *testing.T, err error) (message, code string) {
 	t.Helper()
 	var rejected *RejectedError
