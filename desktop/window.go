@@ -3,7 +3,9 @@ package main
 import (
 	_ "embed"
 	"reflect"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -50,9 +52,15 @@ func (d *wailsDesktop) start() {
 		showInDock(false)
 	})
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		if !application.InvokeSyncWithResult(launchedAtLogin) {
-			d.show()
+		if application.InvokeSyncWithResult(launchedAtLogin) {
+			return
 		}
+		// Wails handles the same event at the same time: it takes the Dock icon away and
+		// then reads the screens. An earlier show would lose the icon and the focus.
+		for end := time.Now().Add(2 * time.Second); len(d.app.Screen.GetAll()) == 0 && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		d.show()
 	})
 	d.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { d.show() })
 
@@ -82,7 +90,7 @@ func (d *wailsDesktop) ask(title, text string, buttons ...string) int {
 	showInDock(true) // so that the dialog comes to the front
 	answer := make(chan int, 1)
 	dialog := d.app.Dialog.Question().SetTitle(title).SetMessage(text)
-	for i, label := range buttons {
+	for i, label := range slices.Backward(buttons) { // Wails reverses them
 		b := dialog.AddButton(label).OnClick(func() { answer <- i })
 		switch i {
 		case 0:

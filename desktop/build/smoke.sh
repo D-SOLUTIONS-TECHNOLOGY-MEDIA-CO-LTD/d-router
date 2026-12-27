@@ -52,6 +52,8 @@ check "the server refuses a request without the key" "wait_for 30 refuses"
 python3 -c "import time; print('INFO seconds until the server answers: %.1f' % (time.time() - $begin))"
 check "the window is shown" "wait_for 10 shown 1"
 sleep 2; picture window
+kind=$(lsappinfo info -only ApplicationType "D-Router") front=$(lsappinfo info -only name "$(lsappinfo front)")
+check "it has a Dock icon ($kind) and is in front ($front)" "[[ '$kind' == *Foreground* && '$front' == *D-Router* ]]"
 body='{"model":"main","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}'
 answer=$(status -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d "$body" $url/v1/messages)
 check "a request of a tool is answered: $answer" "[ $answer = 200 ] && grep -q 'hello from the provider' '$temp/answer'"
