@@ -75,6 +75,9 @@ type fixture struct {
 	dir string
 	log *logBuffer
 	url string
+
+	secrets   secrets.Store
+	transport http.RoundTripper
 }
 
 // Stop and Close first drop the spare connections of the client: a server that shuts down
@@ -92,21 +95,26 @@ func (f *fixture) Close() error {
 // open opens an engine that calls the providers through transport.
 func open(t *testing.T, transport http.RoundTripper) *fixture {
 	t.Helper()
-	f := &fixture{t: t, dir: t.TempDir(), log: &logBuffer{}}
-	var err error
-	f.Engine, err = engine.Open(engine.Options{
-		DataDir: f.dir, Secrets: secrets.NewMemory(), HTTP: &http.Client{Transport: transport},
-		Log: slog.New(slog.NewTextHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := &fixture{t: t, dir: t.TempDir(), log: &logBuffer{}, secrets: secrets.NewMemory(), transport: transport}
+	f.open()
 	t.Cleanup(func() { f.Close() })
 	return f
 }
 
+func (f *fixture) open() {
+	f.t.Helper()
+	var err error
+	f.Engine, err = engine.Open(engine.Options{
+		DataDir: f.dir, Secrets: f.secrets, HTTP: &http.Client{Transport: f.transport},
+		Log: slog.New(slog.NewTextHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // start runs an engine whose main list has a model of each provider.
-func start(t *testing.T, up *upstream, providers ...string) *fixture {
+func start(t *testing.T, up http.RoundTripper, providers ...string) *fixture {
 	t.Helper()
 	f := open(t, up)
 	var main []config.ModelRef

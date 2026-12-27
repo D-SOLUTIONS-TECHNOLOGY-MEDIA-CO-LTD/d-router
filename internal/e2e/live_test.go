@@ -8,13 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -46,86 +44,45 @@ func liveValue(id, what string) string {
 	return provider.NormalizeKey(os.Getenv("DROUTER_LIVE_" + strings.ToUpper(id) + "_" + what))
 }
 
-// recorder keeps the bodies of the calls to a provider, to look for reasoning data.
-type recorder struct {
-	mu    sync.Mutex
-	calls []*exchange
-}
-
-type exchange struct {
-	request  []byte
-	response bytes.Buffer
-}
-
-func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method != http.MethodPost {
-		return http.DefaultTransport.RoundTrip(req)
-	}
-	body, err := io.ReadAll(req.Body)
-	req.Body.Close()
-	if err != nil {
-		return nil, err
-	}
-	x := &exchange{request: body}
-	r.mu.Lock()
-	r.calls = append(r.calls, x)
-	r.mu.Unlock()
-	req = req.Clone(req.Context())
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	resp, err := http.DefaultTransport.RoundTrip(req)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.TeeReader(resp.Body, &x.response), resp.Body}
-	return resp, nil
-}
-
-// liveEngine starts an engine with one real provider, or skips the test.
-func liveEngine(t *testing.T, id string) (*fixture, *recorder, string) {
+// liveEngine starts an engine with these real providers, or skips the test.
+func liveEngine(t *testing.T, ids ...string) (*fixture, *recorder, []config.ModelRef) {
 	t.Helper()
-	key := liveValue(id, "KEY")
-	if key == "" {
-		t.Skipf("no key in DROUTER_LIVE_%s_KEY", strings.ToUpper(id))
+	for _, id := range ids {
+		if liveValue(id, "KEY") == "" {
+			t.Skipf("no key in DROUTER_LIVE_%s_KEY", strings.ToUpper(id))
+		}
 	}
 	rec := &recorder{}
 	f := open(t, rec)
-	if err := f.AddProvider(t.Context(), config.Provider{ID: id, Preset: id}, key); err != nil {
-		t.Fatal(err) // its texts have no key
-	}
-	model := liveValue(id, "MODEL")
-	if model == "" {
-		all, err := f.Models(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
+	var refs []config.ModelRef
+	for _, id := range ids {
+		if err := f.AddProvider(t.Context(), config.Provider{ID: id, Preset: id}, liveValue(id, "KEY")); err != nil {
+			t.Fatal(err) // its texts have no key
 		}
-		for _, name := range slices.Backward(all) {
-			if smallModels[id].MatchString(name) {
-				model = name
-				break
+		model := liveValue(id, "MODEL")
+		if model == "" {
+			all, err := f.Models(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range slices.Backward(all) {
+				if smallModels[id].MatchString(name) {
+					model = name
+					break
+				}
+			}
+			if model == "" {
+				t.Fatalf("no small model found, choose one with DROUTER_LIVE_%s_MODEL", strings.ToUpper(id))
 			}
 		}
-		if model == "" {
-			t.Fatalf("no small model found, choose one with DROUTER_LIVE_%s_MODEL", strings.ToUpper(id))
-		}
+		t.Logf("%s: model %s", id, model)
+		refs = append(refs, config.ModelRef{Provider: id, Model: model})
 	}
-	t.Logf("model %s", model)
-	if err := f.SetRoutes([]config.ModelRef{{Provider: id, Model: model}}, nil, nil); err != nil {
+	if err := f.SetRoutes(refs, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.listen()
-	return f, rec, model
-}
-
-func (f *fixture) liveTool(format provider.Format, stream bool) *conversation {
-	c := &conversation{format: format, stream: stream, url: f.url,
-		header: http.Header{"Authorization": {"Bearer " + f.LocalKey()}, "User-Agent": {toolAgent}}}
-	if format == provider.Messages {
-		c.header.Set("Anthropic-Version", "2023-06-01")
-	}
-	return c
+	return f, rec, refs
 }
 
 // explain describes an error for the test log, with the start of the provider's message
@@ -145,53 +102,6 @@ func liveContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
 	return ctx
-}
-
-const editPrompt = "First read notes.txt with read_file. Then, in a second step, use edit_file to replace the wrong word helo by hello in it. " +
-	"Make one tool call at a time. When the file is edited, answer with the word DONE."
-
-// edit lets the model work on a file until it answers without a call. between may
-// change the history before each further turn. It returns the number of tool turns.
-func edit(ctx context.Context, c *conversation, between func()) (int, error) {
-	file := "helo world\n"
-	c.user(editPrompt)
-	for turn := range 8 {
-		if turn > 0 && between != nil {
-			between()
-		}
-		a, err := c.send(ctx)
-		if err != nil {
-			return turn, fmt.Errorf("turn %d: %w", turn+1, err)
-		}
-		if len(a.calls) == 0 {
-			switch {
-			case file != "hello world\n":
-				return turn, errors.New("the file was not edited")
-			case strings.TrimSpace(a.text) == "":
-				return turn, errors.New("the last answer is empty")
-			}
-			return turn, nil
-		}
-		var results []string
-		for _, one := range a.calls {
-			var args struct{ Path, Old, New string }
-			result := "Error: unknown tool"
-			switch err := json.Unmarshal([]byte(one.args), &args); {
-			case err != nil:
-				return turn, errors.New("the arguments of a call are not an object of strings")
-			case one.name == "read_file":
-				result = file
-			case one.name == "edit_file" && args.Old != "" && strings.Contains(file, args.Old):
-				file = strings.Replace(file, args.Old, args.New, 1)
-				result = "The file was edited."
-			case one.name == "edit_file":
-				result = "Error: the old text is not in the file"
-			}
-			results = append(results, result)
-		}
-		c.results(a.calls, results)
-	}
-	return 8, errors.New("no end after 8 turns")
 }
 
 // checkReasoning looks whether what a provider wants back came back: the field of a
@@ -293,6 +203,96 @@ func TestLiveAnthropicThinkingMissing(t *testing.T) {
 	t.Errorf("neither form works: %s", explain("anthropic", last))
 }
 
+// The engine keeps reasoning data only in memory. Here it is replaced between every tool
+// call and its result, as by a restart of D-Router. A failure means that the user cannot
+// go on with a running task then.
+func TestLiveReasoningLost(t *testing.T) {
+	for id, field := range map[string]string{"gemini": "extra_content", "deepseek": "reasoning_content"} {
+		t.Run(id, func(t *testing.T) {
+			// A tool that speaks Chat keeps the data itself.
+			for _, format := range []provider.Format{provider.Messages, provider.Responses} {
+				t.Run(string(format), func(t *testing.T) {
+					f, rec, _ := liveEngine(t, id)
+					turns, err := editAfterLoss(liveContext(t), f, f.liveTool(format, true), false)
+					reportLoss(t, rec, id, field, turns, err)
+				})
+			}
+		})
+	}
+	t.Run("anthropic", func(t *testing.T) {
+		// Tools send thinking back themselves. The second case is a tool that does not.
+		for _, forget := range []bool{false, true} {
+			t.Run(fmt.Sprintf("forget=%v", forget), func(t *testing.T) {
+				f, rec, _ := liveEngine(t, "anthropic")
+				// Which of the two a model takes depends on its age.
+				for _, thinking := range []object{{"type": "enabled", "budget_tokens": 1024}, {"type": "adaptive"}} {
+					c := f.liveTool(provider.Messages, true)
+					c.extra = object{"thinking": thinking}
+					turns, err := editAfterLoss(liveContext(t), f, c, forget)
+					if turns == 0 && err != nil {
+						t.Logf("thinking %v is not for this model: %s", thinking["type"], explain("anthropic", err))
+						continue
+					}
+					if forget {
+						reportLoss(t, rec, "anthropic", "signature", turns, err)
+					} else if err != nil {
+						t.Errorf("anthropic, with its thinking in the history: %s", explain("anthropic", err))
+					}
+					return
+				}
+				t.Error("neither form of thinking works")
+			})
+		}
+	})
+}
+
+// reportLoss fails the test if a loop without reasoning data did not end well.
+func reportLoss(t *testing.T, rec *recorder, id, field string, turns int, err error) {
+	t.Helper()
+	if n := rec.lost(field); n > 0 {
+		t.Logf("%s was missing in %d requests", field, n)
+	} else {
+		t.Logf("NOT CHECKED: no answer with a tool call had %s, or it was sent back", field)
+	}
+	if err != nil {
+		t.Error(lossFailure(id, turns, err, explain(id, err)))
+	}
+}
+
+// The provider of a running tool loop goes down after the first tool call. The next one
+// gets a history that has calls of someone else and no reasoning data of its own. With
+// keys for more than two providers, each is the next one once.
+func TestLiveFailoverInToolLoop(t *testing.T) {
+	var ids []string
+	for _, id := range provider.Presets() {
+		if liveValue(id, "KEY") != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) < 2 {
+		t.Skipf("keys for two providers are needed, there are %d", len(ids))
+	}
+	for i, from := range ids {
+		to := ids[(i+1)%len(ids)]
+		for _, format := range formats {
+			t.Run(fmt.Sprintf("%s to %s, %s", from, to, format), func(t *testing.T) {
+				f, rec, _ := liveEngine(t, from, to)
+				turns, err := editAcross(liveContext(t), rec, f.liveTool(format, true))
+				used := rec.hosts()
+				if err != nil && len(used) < 2 {
+					t.Fatalf("%s failed before the failover: %s", from, explain(from, err))
+				}
+				if err != nil {
+					t.Fatalf("after %s: %s", from, lossFailure(to, turns, err, explain(to, err)))
+				}
+				if len(used) != 2 {
+					t.Errorf("used %v, want two providers", used)
+				}
+			})
+		}
+	}
+}
+
 // Tools of the Chat format may set both. Some models of Anthropic take only one.
 func TestLiveAnthropicSampling(t *testing.T) {
 	f, _, _ := liveEngine(t, "anthropic")
@@ -309,11 +309,11 @@ func TestLiveAnthropicSampling(t *testing.T) {
 // OpenRouter also has a Messages endpoint. It is called directly, D-Router does not use
 // it. The result is only logged: it decides whether the catalogue should have it.
 func TestLiveOpenRouterMessages(t *testing.T) {
-	_, _, model := liveEngine(t, "openrouter")
+	_, _, refs := liveEngine(t, "openrouter")
 	for _, stream := range []bool{false, true} {
 		c := &conversation{format: provider.Messages, stream: stream, url: "https://openrouter.ai/api",
 			header: http.Header{"Authorization": {"Bearer " + liveValue("openrouter", "KEY")}, "Anthropic-Version": {"2023-06-01"}},
-			extra:  object{"model": model}}
+			extra:  object{"model": refs[0].Model}}
 		if turns, err := edit(liveContext(t), c, nil); err != nil {
 			t.Logf("RESULT stream=%v: failed, %s", stream, explain("openrouter", err))
 		} else {

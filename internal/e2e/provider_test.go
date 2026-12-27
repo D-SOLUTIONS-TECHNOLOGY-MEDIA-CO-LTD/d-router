@@ -44,6 +44,7 @@ type upstream struct {
 	seen   []seen
 	fault  func(http.ResponseWriter, *http.Request, string) bool // answers itself if true
 	agent  map[provider.Format]string                            // User-Agent of the tool, by its format
+	refuse bool                                                  // a call without its data gets 400 and is no error of the test
 }
 
 type seen struct {
@@ -105,6 +106,11 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	stream := body["stream"] == true
 	entries := u.read(name, format, body)
+	if u.refuse && slices.ContainsFunc(entries, func(e entry) bool { return e.kind == "unsigned" }) {
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"code":400,"message":"a function call has no thought_signature","status":"INVALID_ARGUMENT"}}`)
+		return
+	}
 
 	u.mu.Lock()
 	u.seen = append(u.seen, seen{name, format, stream, entries})
@@ -242,6 +248,10 @@ func (u *upstream) read(name string, format provider.Format, body object) (all [
 				add("call", id, str(at(one, "function", "name")), str(at(one, "function", "arguments")))
 				// This provider refuses a call without the data it sent with it.
 				if name == "gemini" && strings.HasPrefix(id, "gemini_") && at(one, "extra_content", "google", "thought_signature") != "sign-"+id {
+					if u.refuse {
+						add("unsigned", id, "", "")
+						continue
+					}
 					u.t.Errorf("gemini: the signature of %s is missing", id)
 				}
 			}
