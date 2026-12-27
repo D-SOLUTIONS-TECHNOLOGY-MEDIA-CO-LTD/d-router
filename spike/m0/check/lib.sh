@@ -1,5 +1,6 @@
 # Shared by the checks. Source it.
 # Works with bash 3.2 and the python3 of the Xcode Command Line Tools.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 url=http://127.0.0.1:20778
 failed=0
 
@@ -28,4 +29,10 @@ up() { curl -s -m 2 -o /dev/null $url/state; }
 down() { ! up; }
 start() { open --stdout "$PWD/app.log" --stderr "$PWD/app.log" "$1"; wait_for 30 up; }
 stop() { post quit; wait_for 15 down; }
+# serve_files DIR: the update server. Sets $server.
+serve_files() {
+	python3 "$here/files.py" "$1" 2>> files.log & server=$!
+	wait_for 30 curl -sf -m 2 -o /dev/null http://127.0.0.1:8099/manifest.json || result SERVER FAIL "no manifest from $1"
+}
+stop_files() { kill $server; wait $server 2> /dev/null; }
 finish() { exit $failed; }

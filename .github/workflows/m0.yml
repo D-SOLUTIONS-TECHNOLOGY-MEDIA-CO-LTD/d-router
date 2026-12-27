@@ -30,7 +30,7 @@ jobs:
         env:
           M0_TEMP_KEYCHAIN: "1"
       - if: always()
-        run: cat app.log results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
+        run: cat app.log files.log 2>&1 || true; cat results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -49,7 +49,7 @@ jobs:
       - run: check/build.sh 0.0.1
       - run: . check/lib.sh; start bin/m0.app; check/stream.sh A7
       - if: always()
-        run: cat app.log results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
+        run: cat app.log files.log 2>&1 || true; cat results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
 
   update:
     runs-on: macos-latest
@@ -71,4 +71,4 @@ jobs:
       - if: always()
         run: check/update.sh "$PWD/release"
       - if: always()
-        run: cat app.log results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"
+        run: cat app.log files.log 2>&1 || true; cat results.txt; cat results.txt >> "$GITHUB_STEP_SUMMARY"

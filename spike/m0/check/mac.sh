@@ -5,7 +5,7 @@ export RESULTS=$PWD/ket-qua.txt
 . check/lib.sh
 up || { echo "Hãy mở app m0 trước."; exit 1; }
 note() { echo "$(date '+%H:%M') $(sw_vers -productVersion) $(uname -m)" >> "$RESULTS"; }
-serve() { python3 -m http.server 8099 --bind 127.0.0.1 --directory update 2> /dev/null & server=$!; trap 'kill $server' EXIT; sleep 1; }
+serve() { serve_files update; trap stop_files EXIT; }
 case ${1:-} in
 state) curl -s $url/state | python3 -m json.tool ;;
 b2)
