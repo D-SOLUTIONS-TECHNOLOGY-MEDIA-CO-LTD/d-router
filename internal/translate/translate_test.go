@@ -33,6 +33,7 @@ func TestMessagesToChat(t *testing.T) {
 		"one_tool":       nil,
 		"parallel_tools": nil,
 		"is_error":       nil,
+		"tool_reference": {"defer_loading"},
 		"server_tool": {"parallel_tool_calls", "server_tool_use", "tool:web_search_20250305",
 			"tool_choice", "web_search_tool_result"},
 		"thinking": {"cache_control", "context_management", "output_config", "redacted_thinking",

@@ -358,6 +358,16 @@ func toolResult(b block, dropped drops) (chatMessage, []chatPart, error) {
 			return msg, nil, err
 		}
 		for _, inner := range blocks {
+			if inner.kind == "tool_reference" {
+				// The result of the tool search of Claude Code. The definition of the
+				// tool is in the list of tools from then on.
+				name, err := inner.required("tool_name", inner.kind)
+				if err != nil {
+					return msg, nil, err
+				}
+				texts = append(texts, "The tool "+name+" can be used now.")
+				continue
+			}
 			part, err := inner.part(dropped)
 			if err != nil {
 				return msg, nil, err
