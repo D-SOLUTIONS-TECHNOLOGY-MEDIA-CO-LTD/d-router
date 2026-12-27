@@ -79,12 +79,28 @@ func TestEnsureLocalKeyStable(t *testing.T) {
 	}
 }
 
+// lockedStore fails every Get with err but would accept writes.
+type lockedStore struct {
+	Store
+	err  error
+	sets int
+}
+
+func (s *lockedStore) Get(string) (string, error) { return "", s.err }
+
+func (s *lockedStore) Set(string, string) error {
+	s.sets++
+	return nil
+}
+
 func TestEnsureLocalKeyKeepsStoreError(t *testing.T) {
 	boom := errors.New("keychain locked")
-	keyring.MockInitWithError(boom)
-	defer keyring.MockInit()
-	if _, err := EnsureLocalKey(NewKeyring("drouter-test")); !errors.Is(err, boom) {
+	s := &lockedStore{err: boom}
+	if _, err := EnsureLocalKey(s); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
+	}
+	if s.sets != 0 {
+		t.Fatalf("Set called %d times: the key would be rotated", s.sets)
 	}
 }
 

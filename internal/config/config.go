@@ -14,7 +14,10 @@ const (
 )
 
 // ModelRef names a model offered by a configured provider.
-type ModelRef struct{ Provider, Model string }
+type ModelRef struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
 
 // String returns "provider/model".
 func (r ModelRef) String() string { return r.Provider + "/" + r.Model }
@@ -23,20 +26,27 @@ func (r ModelRef) String() string { return r.Provider + "/" + r.Model }
 func ParseModelRef(s string) (ModelRef, error) {
 	provider, model, _ := strings.Cut(s, "/")
 	if provider == "" || model == "" {
-		return ModelRef{}, fmt.Errorf("invalid model reference %q: want provider/model", s)
+		// The input is not echoed: it could be a key pasted by mistake.
+		return ModelRef{}, errors.New("invalid model reference: want provider/model")
 	}
 	return ModelRef{Provider: provider, Model: model}, nil
 }
 
 // Provider is a configured upstream. API keys are kept in the secret store.
-type Provider struct{ ID, Preset, BaseURL string }
+type Provider struct {
+	ID      string `json:"id"`
+	Preset  string `json:"preset"`
+	BaseURL string `json:"base_url"`
+}
 
 // Settings is everything the user can configure.
 type Settings struct {
-	Port      int
-	Providers []Provider
+	Port      int        `json:"port"`
+	Providers []Provider `json:"providers"`
 	// Main, Fast and Extra are ordered model lists.
-	Main, Fast, Extra []ModelRef
+	Main  []ModelRef `json:"main"`
+	Fast  []ModelRef `json:"fast"`
+	Extra []ModelRef `json:"extra"`
 }
 
 // Default returns the settings of a fresh install.

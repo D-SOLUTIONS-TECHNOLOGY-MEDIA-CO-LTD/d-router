@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestParseModelRef(t *testing.T) {
 	got, err := ParseModelRef("openrouter/openai/gpt-x")
@@ -18,6 +22,39 @@ func TestParseModelRef(t *testing.T) {
 		if _, err := ParseModelRef(in); err == nil {
 			t.Errorf("ParseModelRef(%q): want error", in)
 		}
+	}
+}
+
+func TestSettingsJSONForm(t *testing.T) {
+	ref := ModelRef{Provider: "p", Model: "m"}
+	s := Settings{
+		Port:      20777,
+		Providers: []Provider{{ID: "p", Preset: "custom", BaseURL: "https://example.com/v1"}},
+		Main:      []ModelRef{ref},
+		Fast:      []ModelRef{ref},
+		Extra:     []ModelRef{ref},
+	}
+	got, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"port":20777,` +
+		`"providers":[{"id":"p","preset":"custom","base_url":"https://example.com/v1"}],` +
+		`"main":[{"provider":"p","model":"m"}],` +
+		`"fast":[{"provider":"p","model":"m"}],` +
+		`"extra":[{"provider":"p","model":"m"}]}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestParseModelRefErrorOmitsInput(t *testing.T) {
+	_, err := ParseModelRef("sk-zq9marker")
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if strings.Contains(err.Error(), "zq9") {
+		t.Fatalf("error echoes input: %v", err)
 	}
 }
 
