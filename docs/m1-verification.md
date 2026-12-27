@@ -8,11 +8,12 @@ Ngày chạy: 2026-12-27. Máy: Linux x86-64, Go 1.27.5, Node 22.24.
 |---|---|
 | Claude Code, Codex, OpenCode sửa một file qua D-Router, nhà cung cấp giả lập | Đạt trên Linux |
 | Mọi cặp 3 format công cụ và 3 loại nhà cung cấp, có và không stream | Đạt (test tự động) |
-| Nhà cung cấp thật với API key thật | **Chưa chạy** |
+| Claude Code, Codex, OpenCode sửa một file qua DeepSeek và OpenRouter thật | Đạt trên Linux |
+| Anthropic, OpenAI, Gemini gọi trực tiếp với key thật | **Chưa chạy** |
 | macOS, Windows | **Chưa chạy**; mã chỉ được biên dịch và `go vet` cho hai hệ này |
 | Kho khóa thật của hệ điều hành (Keychain, Credential Manager, Secret Service) | **Chưa chạy**; các lần chạy dưới đây dùng `--secrets dev` |
 
-Điều kiện qua M1 trong bản thiết kế là "qua ít nhất 2 nhà cung cấp". Ở đây mới đạt với nhà cung cấp giả lập, nên cần chạy lại với key thật.
+Điều kiện qua M1 trong bản thiết kế là "qua ít nhất 2 nhà cung cấp": đạt với DeepSeek và OpenRouter thật.
 
 ## Công cụ thật, nhà cung cấp giả lập
 
@@ -92,7 +93,33 @@ Sau `tool disconnect`:
 
 ## Test với nhà cung cấp thật
 
-Chưa chạy vì không có key. Phần mã của test đã chạy thử với nhà cung cấp giả lập, điều đó không nói gì về nhà cung cấp thật.
+Ngày chạy: 2026-12-27, với key thật của DeepSeek và OpenRouter.
+
+### Công cụ thật
+
+Mỗi dòng: `tool connect`, `serve`, công cụ đọc rồi sửa một file, `tool disconnect`. File được sửa đúng từng ký tự, file cấu hình trở về đúng từng byte. Công cụ chạy trong network namespace chỉ có loopback và không có thông tin đăng nhập nào.
+
+| Công cụ | Nhà cung cấp và model |
+|---|---|
+| Claude Code 2.1.358 | DeepSeek: `deepseek-flash`, `deepseek-v4-pro` |
+| | OpenRouter: `anthropic/claude-haiku-5.5`, `google/gemini-3.8-flash`, `openai/gpt-5.4-mini` |
+| Codex 0.180.0 | DeepSeek: `deepseek-flash`; OpenRouter: `openai/gpt-5.4-mini` |
+| OpenCode 1.19.6 | DeepSeek: `deepseek-flash` |
+| OpenCode 2.6.7 | OpenRouter: `anthropic/claude-haiku-5.5` |
+
+### Test `live`
+
+- Text, hai lượt tool, có và không stream, cho 3 format công cụ: đạt với hai model của DeepSeek và năm model qua OpenRouter.
+- Dữ liệu suy luận của DeepSeek được gửi lại ở các lượt sau; vòng tool chạy tiếp được sau khi D-Router khởi động lại.
+- Chuyển nhà cung cấp giữa vòng tool, cả hai chiều DeepSeek và OpenRouter: đạt sau khi sửa (xem dưới).
+
+### Phát hiện
+
+- DeepSeek trả 400 khi vòng tool đang dở có lời gọi của nhà cung cấp khác, vì thiếu `reasoning_content`. DeepSeek chấp nhận giá trị rỗng, nên D-Router điền giá trị này. Chỉ áp dụng cho nhà cung cấp `deepseek`; địa chỉ tùy chỉnh thì không.
+- Endpoint Messages của OpenRouter chạy được và đã vào danh mục, nhưng chỉ cho model `anthropic/`. Với một số model khác, nó từ chối tool nạp sau (`defer_loading`) của Claude Code, nên các model đó vẫn được dịch sang Chat.
+- Qua OpenRouter, model của Anthropic chấp nhận vòng tool thiếu khối thinking và chấp nhận `temperature` cùng `top_p`. OpenRouter có thể đã sửa request, nên vẫn cần thử trực tiếp với Anthropic.
+
+### Chạy lại
 
 ```sh
 export DROUTER_LIVE_OPENAI_KEY=...      # hoặc ANTHROPIC, GEMINI, OPENROUTER, DEEPSEEK
@@ -101,11 +128,10 @@ go test -tags live -run Live -v ./internal/e2e
 
 - Nhà cung cấp không có key thì được bỏ qua. Test tốn một ít tiền.
 - Model nhỏ được chọn từ danh sách của nhà cung cấp; muốn chọn khác thì đặt `DROUTER_LIVE_<TÊN>_MODEL`.
-- Với OpenRouter, test gọi thêm endpoint Messages và ghi dòng `RESULT`. Chỉ đưa endpoint này vào danh mục khi kết quả là "works".
+- Với OpenRouter, test gọi thêm endpoint Messages và ghi dòng `RESULT`.
 - Với Gemini và DeepSeek, dòng `NOT CHECKED` nghĩa là model không trả dữ liệu suy luận, nên phần đó chưa được kiểm tra.
 
 ## Việc còn lại trước khi coi M1 là xong
 
-1. Chạy test `live` cho từng nhà cung cấp.
-2. Chạy Claude Code và Codex với ít nhất hai nhà cung cấp thật.
-3. Chạy trên macOS với Keychain thật, gồm cả nhà cung cấp tùy chỉnh không có key (giá trị rỗng) và cổng bị chương trình khác chiếm trên `0.0.0.0`.
+1. Chạy trên macOS với Keychain thật, gồm cả nhà cung cấp tùy chỉnh không có key (giá trị rỗng) và cổng bị chương trình khác chiếm trên `0.0.0.0`.
+2. Chạy test `live` trực tiếp với Anthropic, OpenAI và Gemini. Gemini cần nhất: nếu thiếu chữ ký suy luận, vòng tool đang dở có thể bị từ chối.

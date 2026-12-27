@@ -110,15 +110,15 @@ func checkReasoning(t *testing.T, rec *recorder, field string) {
 	t.Helper()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	mark := []byte(`"` + field + `"`)
+	filled := filledField(field)
 	checked := 0
 	for i := range len(rec.calls) - 1 {
 		answer := rec.calls[i].response.Bytes()
-		if !bytes.Contains(answer, []byte(`"tool_calls"`)) || !bytes.Contains(answer, mark) {
+		if !bytes.Contains(answer, []byte(`"tool_calls"`)) || !filled.Match(answer) {
 			continue
 		}
 		checked++
-		if !bytes.Contains(rec.calls[i+1].request, mark) {
+		if !filled.Match(rec.calls[i+1].request) {
 			t.Errorf("%s came with the calls of answer %d and is not in the next request", field, i+1)
 		}
 	}
