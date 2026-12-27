@@ -28,6 +28,7 @@ var codes = []struct {
 	code string
 }{
 	{errNotInPlace, "not_in_place"},
+	{errMove, "move_failed"},
 	{provider.ErrBadKey, "bad_key"},
 	{provider.ErrOffline, "offline"},
 	{engine.ErrInUse, "in_use"},

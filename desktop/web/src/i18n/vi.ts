@@ -172,6 +172,8 @@ export const vi = {
   "problem.file_unreadable.do": "Hãy sửa lỗi trong file rồi thử lại. Chưa có gì bị thay đổi.",
   "problem.not_in_place": "D-Router chưa nằm trong Applications",
   "problem.not_in_place.do": "Hãy chuyển D-Router vào Applications trước, vì file cài đặt sẽ biến mất khi bạn đẩy nó ra.",
+  "problem.move_failed": "Không chuyển được vào Applications",
+  "problem.move_failed.do": "Hãy mở lại file cài đặt trong Finder và kéo D-Router vào thư mục Applications.",
   "problem.cancelled": "Đã dừng vì chờ quá lâu",
   "problem.cancelled.do": "Hãy thử lại.",
   "problem.unknown": "Có lỗi xảy ra",

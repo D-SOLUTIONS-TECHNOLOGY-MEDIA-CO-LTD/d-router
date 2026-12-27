@@ -174,6 +174,8 @@ export const en: Record<keyof typeof vi, string> = {
   "problem.file_unreadable.do": "Correct the file and try again. Nothing was changed.",
   "problem.not_in_place": "D-Router is not in Applications yet",
   "problem.not_in_place.do": "Move it to Applications first: the installer goes away when you eject it.",
+  "problem.move_failed": "Could not move to Applications",
+  "problem.move_failed.do": "Open the installer in Finder and drag D-Router to the Applications folder.",
   "problem.cancelled": "Stopped after waiting too long",
   "problem.cancelled.do": "Try again.",
   "problem.unknown": "Something went wrong",

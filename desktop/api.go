@@ -172,13 +172,23 @@ func (a *API) View() View {
 		return all
 	}
 	v.Main, v.Fast = models(settings.Main), models(settings.Fast)
+	v.Tools = append(v.Tools, a.tools()...)
+	return v
+}
+
+func (a *API) tools() (all []ToolView) {
+	_, _, e := a.session.state()
+	if e == nil {
+		return nil
+	}
+	port := e.Settings().Port
 	for _, t := range e.Tools() {
-		v.Tools = append(v.Tools, ToolView{
+		all = append(all, ToolView{
 			ID: t.ID, Name: t.Name, File: t.File, Installed: t.Installed, Connected: t.Connected,
-			Changed: t.UserModified, WrongPort: t.Connected && t.Port != settings.Port,
+			Changed: t.UserModified, WrongPort: t.Connected && t.Port != port,
 		})
 	}
-	return v
+	return all
 }
 
 func (a *API) language() string {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Client, View } from "./api/client";
 import { fail, fakeClient, scenarios, type Scenario } from "./api/fake";
@@ -188,6 +188,17 @@ test("disconnecting with a flaw counts as done and says so", async () => {
   fireEvent.click(screen.getAllByRole("radio", { name: "Gói của bạn" })[0]);
   await screen.findByText(vietnamese["problem.originals_lost"]);
   await waitFor(() => expect(screen.getAllByRole<HTMLInputElement>("radio", { name: "Gói của bạn" })[0].checked).toBe(true));
+});
+
+test("the menu bar opens the question of a tool", async () => {
+  let ask = (_: string) => {};
+  open("running", { onTool: (fn) => { ask = fn; return () => {}; } });
+  await screen.findByRole("heading", { name: "Đang chạy" });
+  act(() => ask("codex"));
+  await screen.findByRole("button", { name: "Kết nối Codex" });
+  await press("Hủy");
+  act(() => ask("codex"));
+  await screen.findByRole("button", { name: "Kết nối Codex" });
 });
 
 test("models can be put in another order", async () => {

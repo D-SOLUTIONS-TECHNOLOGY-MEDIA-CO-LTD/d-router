@@ -10,6 +10,8 @@ import (
 	"drouter/internal/secrets"
 )
 
+const inBrowser = true
+
 // storage is for tests in a browser: the keys are in a file without encryption.
 func storage() (string, secrets.Store, error) {
 	dir := os.Getenv("DROUTER_TEST_DIR")

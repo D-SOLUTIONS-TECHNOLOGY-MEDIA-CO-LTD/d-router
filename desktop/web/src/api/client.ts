@@ -34,6 +34,8 @@ export interface Client {
   openKeyPage(preset: string): Promise<void>;
   /** onChanged calls fn when view() may give something new, until the result is called. */
   onChanged(fn: () => void): () => void;
+  /** onTool calls fn when the menu bar asks to connect a tool, until the result is called. */
+  onTool(fn: (id: string) => void): () => void;
 }
 
 /** problemOf reads the error of a call: Go puts its Problem into the cause. */

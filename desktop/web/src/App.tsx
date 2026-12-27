@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { problemOf, type Client, type Problem, type View } from "./api/client";
 import { Language, useLanguage } from "./i18n";
 import { Home } from "./screens/Home";
@@ -53,11 +53,12 @@ export function App({ client }: { client: Client }) {
 
 function Window({ client, view }: { client: Client; view: View }) {
   const { t } = useLanguage();
-  const [{ screen, tool }, setScreen] = useState<{ screen: Screen; tool?: string }>({ screen: "home" });
+  const [{ screen, tool, round }, setScreen] = useState<{ screen: Screen; tool?: string; round: number }>({ screen: "home", round: 0 });
+  const go = useCallback((next: Screen, id?: string) => setScreen((s) => ({ screen: next, tool: id, round: s.round + 1 })), []);
+  useEffect(() => client.onTool((id) => go("tools", id)), [client, go]);
   // Without the settings there is nothing else to show.
   if (view.port === 0) return <Waiting client={client} view={view} />;
   if (view.welcome) return <><Bar client={client} view={view} /><Welcome client={client} view={view} /></>;
-  const go = (next: Screen, id?: string) => setScreen({ screen: next, tool: id });
   return (
     <>
       <Bar client={client} view={view}>
@@ -70,7 +71,7 @@ function Window({ client, view }: { client: Client; view: View }) {
       <main>
         {screen === "home" && <Home client={client} view={view} go={go} />}
         {screen === "providers" && <Providers client={client} view={view} />}
-        {screen === "tools" && <Tools client={client} view={view} open={tool} />}
+        {screen === "tools" && <Tools key={round} client={client} view={view} open={tool} />}
       </main>
     </>
   );

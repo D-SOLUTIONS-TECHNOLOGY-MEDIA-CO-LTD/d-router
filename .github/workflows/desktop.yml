@@ -54,6 +54,21 @@ jobs:
       - run: npm run build
         working-directory: desktop/web
 
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build -tags production -o /tmp/drouter .
+
   screens:
     runs-on: ubuntu-latest
     defaults:

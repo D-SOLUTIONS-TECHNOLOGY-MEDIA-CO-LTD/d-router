@@ -42,9 +42,11 @@ func run() error {
 		return err
 	}
 
-	sys := &system{}
+	sys, desk := newSystem(), &wailsDesktop{}
 	api := &API{prefs: loadPrefs(dir), host: sys}
-	app := application.New(application.Options{
+	sh := &shell{desktop: desk, language: api.language, tools: api.tools, setTool: api.SetTool, setPaused: api.SetPaused}
+	sys.leave = sh.leave
+	options := application.Options{
 		Name:     appName,
 		Services: []application.Service{application.NewService(api)},
 		Assets: application.AssetOptions{
@@ -52,15 +54,46 @@ func run() error {
 			Middleware:     withPolicy,
 			DisableLogging: true,
 		},
-		LogLevel: slog.LevelWarn,
+		LogLevel:   slog.LevelWarn,
+		Mac:        application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory},
+		ShouldQuit: func() bool { return sh.shouldQuit(quitBySystem()) },
+		OnShutdown: func() { api.session.close() }, // on macOS, Run does not return
+	}
+	if !inBrowser {
+		options.SingleInstance = desk.singleInstance() // ends a second process in New
+	}
+	app := application.New(options)
+	sys.app, desk.app = app, app
+	desk.window = app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: appName, Width: 880, Height: 640, MinWidth: 560, MinHeight: 480, URL: "/", Hidden: true,
+		BackgroundColour: application.NewRGB(250, 250, 247),
+		Mac:              application.MacWindow{Appearance: application.NSAppearanceNameAqua}, // the interface has no dark colours
 	})
-	sys.app = app
-	app.Window.NewWithOptions(application.WebviewWindowOptions{Title: appName, Width: 880, Height: 640, URL: "/"})
+	if !inBrowser {
+		desk.start()
+	}
 
+	var update func(force bool)
+	update = func(force bool) {
+		v := api.View()
+		setServing(v.Phase == PhaseRunning)
+		desk.setMenu(menuOf(v), func(i menuItem) {
+			sh.do(i)
+			update(true)
+		}, force)
+	}
+	ready := make(chan struct{}) // closed when api can be used
 	logger := slog.New(slog.NewTextHandler(openLog(dir), nil))
 	api.session = startSession(func() (*engine.Engine, error) {
 		return engine.Open(engine.Options{DataDir: dir, Secrets: keys, Tools: toolconfig.New(home, keys, dir), Log: logger})
-	}, api.opened, func() { app.Event.Emit(changedEvent) })
+	}, api.opened, func() {
+		app.Event.Emit(changedEvent)
+		if !inBrowser {
+			<-ready
+			update(false)
+		}
+	})
+	close(ready)
 	defer api.session.close()
 	return app.Run()
 }

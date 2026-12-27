@@ -22,4 +22,5 @@ export const wailsClient: Client = {
   moveToApplications: () => API.MoveToApplications(),
   openKeyPage: (preset) => API.OpenKeyPage(preset),
   onChanged: (fn) => Events.On("changed", fn),
+  onTool: (fn) => Events.On("tool", (e) => fn(String(e.data))),
 };

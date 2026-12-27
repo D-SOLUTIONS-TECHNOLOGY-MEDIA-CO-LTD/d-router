@@ -197,5 +197,6 @@ export function fakeClient(scenario: Scenario, { delay = 0, language = "vi" } = 
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    onTool: () => () => {},
   };
 }
