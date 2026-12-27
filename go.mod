@@ -3,6 +3,7 @@ module drouter
 go 1.27
 
 require (
+	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
 	github.com/zalando/go-keyring v0.2.9
 	modernc.org/sqlite v1.64.0
 )
