@@ -35,12 +35,18 @@ var (
 	// ErrOriginalsLost is returned when the saved originals are gone or cannot be
 	// decrypted. From Disconnect it means that our values were removed from the
 	// file, but the previous ones could not be put back. From Connect it means that
-	// nothing was changed, and that Disconnect has to be called first.
+	// nothing was changed, and that Disconnect has to be called first, unless
+	// ErrOldFileDisconnected comes with it.
 	ErrOriginalsLost = errors.New("the original settings could not be restored")
 	// ErrCredentialsWithheld is returned by Disconnect when everything is done, but
-	// saved credentials or provider switches were not put back, because the file now
-	// has another address than the one they belong to.
-	ErrCredentialsWithheld = errors.New("the previous credentials or provider switches were not restored, because the address was changed")
+	// saved settings were not put back, because an address would have come together
+	// with credentials or provider switches that do not belong to it.
+	ErrCredentialsWithheld = errors.New("some previous settings were not restored, because the address or the credentials were changed")
+	// ErrOldFileDisconnected is returned by Connect, together with the reason, if the
+	// tool reads another file than before and only the first half was done: the old
+	// file is disconnected, the new one is not connected. ErrOriginalsLost and
+	// ErrCredentialsWithheld that come with it are about the old file.
+	ErrOldFileDisconnected = errors.New("the previous file was disconnected, but the new one could not be connected")
 )
 
 // Endpoint is where tools reach D-Router.
@@ -318,11 +324,12 @@ func (m *Manager) Connect(id string, e Endpoint) error {
 	if err != nil {
 		return err
 	}
-	var old notices
-	if err := retry(func() error { return m.connect(t, e, &old) }); err != nil {
-		return errors.Join(err, old.err())
+	var old left
+	err = retry(func() error { return m.connect(t, e, &old) })
+	if err != nil && old.done {
+		return errors.Join(ErrOldFileDisconnected, err, old.err())
 	}
-	return nil
+	return err
 }
 
 // Disconnect puts back what Connect changed. Keys the user changed since then stay
@@ -348,8 +355,13 @@ func retry(f func() error) error {
 	}
 }
 
-// connect adds to old what disconnecting another file has to report.
-func (m *Manager) connect(t *tool, e Endpoint, old *notices) error {
+// left is what there is to say about a file the tool does not read any more.
+type left struct {
+	done bool // it was disconnected
+	notices
+}
+
+func (m *Manager) connect(t *tool, e Endpoint, old *left) error {
 	prior, err := m.vault.load(t.id)
 	if err != nil {
 		return err
@@ -361,6 +373,7 @@ func (m *Manager) connect(t *tool, e Endpoint, old *notices) error {
 		if err != nil {
 			return err
 		}
+		old.done = true
 		old.add(n)
 		prior = nil
 	}
@@ -387,7 +400,7 @@ func (m *Manager) connect(t *tool, e Endpoint, old *notices) error {
 	if err != nil {
 		return err
 	}
-	rec.notices.add(*old)
+	rec.notices.add(old.notices)
 	rec.addDirs(dirs)
 	rec.addDirs(missingDirs(filepath.Dir(target)))
 

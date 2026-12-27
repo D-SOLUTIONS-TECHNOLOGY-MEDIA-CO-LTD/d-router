@@ -17,10 +17,11 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 	if err != nil {
 		return nil, err
 	}
-	gone, err := prior.gone(t, doc)
+	st, err := t.compare(doc, prior, marks)
 	if err != nil {
 		return nil, err
 	}
+	gone := st.gone
 	oursPresent := len(marks) > 0
 	var taken []int // originals of bound settings that are saved for the first time
 	done := map[string]bool{}
@@ -39,6 +40,9 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 				k.Written = append(k.Written, k.hash(t, rec.Salt, s.cur))
 			}
 			orig = prior.Originals[i]
+			if st.foreign && slices.Equal(s.path, t.baseURL) {
+				orig = nil
+			}
 			oursPresent = oursPresent || s.cur != nil
 		} else if marked {
 			k.Written = append(k.Written, k.hash(t, rec.Salt, s.cur))
@@ -101,6 +105,9 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 	}
 	rec.addDirs(prior.Dirs)
 	rec.notices = prior.notices
+	if st.withheld {
+		rec.notices.add(notices{Withheld: path})
+	}
 	rec.Unknown = prior.Unknown && oursPresent
 	switch {
 	case prior.wrote(cur):
@@ -116,16 +123,21 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 }
 
 // restore puts back the original of every key that still holds our value, or of all
-// keys if someone else took the connection out. Bound settings are left out if the
-// address is not the one they were next to.
+// keys if someone else took the connection out. An address and bound settings that
+// were not next to each other are never put together: what the user has now stays, and
+// the originals are left out.
 func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 	marks, err := t.leftovers(doc, rec)
 	if err != nil {
 		return n, err
 	}
-	gone, err := rec.gone(t, doc)
+	st, err := t.compare(doc, rec, marks)
 	if err != nil {
 		return n, err
+	}
+	gone := st.gone
+	if st.withheld {
+		n.Withheld = rec.File
 	}
 	removed := len(marks) > 0
 	ours := func(i int, cur *value) bool {
@@ -137,6 +149,9 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 	}
 	if i := rec.find(t.baseURL); i >= 0 && ours(i, url) {
 		url = rec.Originals[i]
+		if st.foreign {
+			url = nil
+		}
 	}
 	address := t.address(url)
 
@@ -155,6 +170,9 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 		}
 		removed = removed || cur != nil
 		orig := rec.Originals[i]
+		if st.foreign && slices.Equal(k.Path, t.baseURL) {
+			orig = nil
+		}
 		if orig != nil && orig.Address != nil && *orig.Address != address {
 			n.Withheld, orig = rec.File, nil
 		}
@@ -189,6 +207,79 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 		n.Lost = rec.File
 	}
 	return n, pruneEmpty(doc, rec.Made)
+}
+
+// state is how a file relates to our record of it.
+type state struct {
+	// gone: none of the keys we wrote is there, someone took the whole connection out.
+	gone bool
+	// foreign: the user has a credential or provider switch that was not next to the
+	// original address. That address must not come back, and gone is false.
+	foreign bool
+	// withheld: because of that, there is an original that does not come back.
+	withheld bool
+}
+
+// isBound reports whether path is the address or a setting that is bound to it.
+func (t *tool) isBound(path []string) bool {
+	return slices.Equal(path, t.baseURL) || slices.ContainsFunc(t.settings(Endpoint{Port: 1, Key: "x"}), func(s setting) bool {
+		return s.bound && slices.Equal(s.path, path)
+	})
+}
+
+// compare returns the state of doc. marks are its leftovers.
+func (t *tool) compare(doc document, rec *record, marks [][]string) (st state, err error) {
+	if rec == nil {
+		return st, nil
+	}
+	var url *value // the original address
+	base := rec.find(t.baseURL)
+	if base >= 0 {
+		url = rec.Originals[base]
+	}
+	for _, s := range t.settings(Endpoint{Port: 1, Key: "x"}) {
+		if !s.bound {
+			continue
+		}
+		cur, err := doc.Get(s.path)
+		if err != nil {
+			return st, err
+		}
+		if cur == nil || s.when != nil && !s.when(cur.Raw) || containsPath(marks, s.path) {
+			continue
+		}
+		if i := rec.find(s.path); i >= 0 {
+			orig := rec.Originals[i]
+			if rec.holds(t, i, cur) || orig != nil && t.same(cur, orig.Raw) && orig.Address != nil && *orig.Address == t.address(url) {
+				continue
+			}
+		}
+		st.foreign = true
+	}
+
+	// Not counting the user's own address and credentials: are all our keys absent?
+	absent, replaced, originals := true, st.foreign, false
+	for i, k := range rec.Keys {
+		cur, err := doc.Get(k.Path)
+		if err != nil {
+			return st, err
+		}
+		if i == base && url != nil && (rec.holds(t, i, cur) || containsPath(marks, k.Path)) {
+			st.withheld = st.foreign
+		}
+		switch {
+		case rec.holds(t, i, nil): // a key we took out
+		case cur == nil:
+			originals = originals || rec.Originals[i] != nil
+		case t.isBound(k.Path) && !rec.holds(t, i, cur) && !containsPath(marks, k.Path):
+			replaced = true
+		default:
+			absent = false
+		}
+	}
+	st.gone = absent && !replaced
+	st.withheld = st.withheld || absent && replaced && originals
+	return st, nil
 }
 
 // pruneEmpty deletes the containers at paths that hold nothing, the inner ones first.

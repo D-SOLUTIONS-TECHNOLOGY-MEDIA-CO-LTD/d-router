@@ -135,23 +135,6 @@ func (r *record) isSnapshot(c content) bool {
 	return r.Snapshot != nil && c.exists == !r.MadeFile && string(c.data) == string(*r.Snapshot)
 }
 
-// gone reports whether none of the keys we wrote is in doc: someone took the whole
-// connection out.
-func (r *record) gone(t *tool, doc document) (bool, error) {
-	if r == nil {
-		return false, nil
-	}
-	for i, k := range r.Keys {
-		if r.holds(t, i, nil) {
-			continue // a key we took out
-		}
-		if v, err := doc.Get(k.Path); err != nil || v != nil {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
 func pathID(path []string) string { return strings.Join(path, "\x1f") }
 
 func containsPath(paths [][]string, path []string) bool {

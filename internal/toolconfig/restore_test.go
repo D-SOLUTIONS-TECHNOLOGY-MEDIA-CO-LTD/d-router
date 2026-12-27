@@ -321,7 +321,14 @@ func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
 				if _, err := os.Stat(e.path(c.file)); err == nil {
 					got = decoded(t, e.read(c.file)).(map[string]any)
 				}
-				if !reflect.DeepEqual(got, want) && (!c.mayLose || len(lost) == 0) {
+				if c.mayLose && len(lost) > 0 {
+					for _, list := range []string{"availableModels", "enabled_providers"} {
+						if got[list] == nil {
+							delete(want, list)
+						}
+					}
+				}
+				if !reflect.DeepEqual(got, want) {
 					t.Errorf("%s: lost by %v, got %v", order, lost, got)
 				}
 			}
@@ -368,8 +375,11 @@ func TestConnectionTakenOut(t *testing.T) {
 		{"all keys, connected again", `{}`, true, map[string]any{
 			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/ANTHROPIC_AUTH_TOKEN": "gateway-token", "env/ANTHROPIC_API_KEY": userKey,
 		}, false},
-		{"a new credential stays", `{"env": {"ANTHROPIC_API_KEY": "new"}}`, false, map[string]any{
-			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/ANTHROPIC_API_KEY": "new",
+		{"the same credential", `{"env": {"ANTHROPIC_API_KEY": "` + userKey + `"}}`, false, map[string]any{
+			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/ANTHROPIC_AUTH_TOKEN": "gateway-token", "env/ANTHROPIC_API_KEY": userKey,
+		}, false},
+		{"a switch that is off", `{"env": {"CLAUDE_CODE_USE_BEDROCK": "0"}}`, false, map[string]any{
+			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/CLAUDE_CODE_USE_BEDROCK": "0",
 		}, false},
 		{"not the address", `{"env": {` + url + `}}`, false, map[string]any{
 			"env/ANTHROPIC_BASE_URL": "https://mine.example", "env/ANTHROPIC_AUTH_TOKEN": nil, "env/ANTHROPIC_API_KEY": nil,
@@ -389,6 +399,68 @@ func TestConnectionTakenOut(t *testing.T) {
 			e.has(claudeFile, c.want)
 		})
 	}
+}
+
+// A credential or switch the user added does not get to the original address, whether
+// our connection is still there or not.
+func TestNewCredentialsStayAwayFromOldAddress(t *testing.T) {
+	env := func(more string) string {
+		return `{"env": {"ANTHROPIC_BASE_URL": "https://gateway.example", "ANTHROPIC_AUTH_TOKEN": "gw"` + more + `}}`
+	}
+	for _, start := range []string{env(""), env(`, "ANTHROPIC_API_KEY": "` + userKey + `"`), `{"env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}}`} {
+		for _, add := range [][2]string{{"ANTHROPIC_API_KEY", "sk-new-personal"}, {"CLAUDE_CODE_USE_BEDROCK", "1"}, {"ANTHROPIC_AUTH_TOKEN", "new-token"}} {
+			for _, replaced := range []bool{false, true} {
+				for connects := range 3 {
+					e := newEnv(t)
+					e.write(claudeFile, start)
+					e.connect("claude-code")
+					if replaced {
+						e.write(claudeFile, `{"env": {"`+add[0]+`": "`+add[1]+`"}}`)
+					} else {
+						if strings.Contains(e.read(claudeFile), add[0]) {
+							e.edit(claudeFile, `"`+add[0]+`"`, `"X"`)
+						}
+						e.edit(claudeFile, `"env": {`, `"env": {"`+add[0]+`": "`+add[1]+`",`)
+					}
+					for range connects {
+						e.connect("claude-code")
+					}
+					if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
+						t.Errorf("%v, %v, %d connects: got %v", add, replaced, connects, err)
+					}
+					e.has(claudeFile, map[string]any{"env/" + add[0]: add[1]})
+					if got := e.read(claudeFile); strings.Contains(got, "gateway") || strings.Contains(got, `"gw"`) || strings.Contains(got, userKey) || strings.Contains(got, "127.0.0.1") {
+						t.Errorf("%v, %v, %d connects: got %s", add, replaced, connects, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The original key comes back by hand, but by now the original address is another one.
+func TestOldCredentialStaysAwayFromSecondAddress(t *testing.T) {
+	e := newEnv(t)
+	e.write(claudeFile, gatewayConfig)
+	e.connect("claude-code")
+	e.edit(claudeFile, "http://127.0.0.1:20777", "https://second.example")
+	e.connect("claude-code")
+	e.edit(claudeFile, `"env": {`, `"env": {"ANTHROPIC_API_KEY": "`+userKey+`",`)
+	if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
+	e.has(claudeFile, map[string]any{"env/ANTHROPIC_API_KEY": userKey, "env/ANTHROPIC_BASE_URL": nil})
+}
+
+func TestOpenCodeNewKeyStaysAwayFromOldAddress(t *testing.T) {
+	e := newEnv(t)
+	e.write(openFile, `{"provider": {"d-router": {"options": {"baseURL": "https://a.example"}}}}`)
+	e.connect("opencode")
+	e.edit(openFile, testKey, "users-key")
+	if err := e.m.Disconnect("opencode"); !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
+	e.has(openFile, map[string]any{"provider/d-router/options": map[string]any{"apiKey": "users-key"}})
 }
 
 // What there is to say about the file we left is said by the next Disconnect.
@@ -445,7 +517,11 @@ func TestNoticeOfFailedMove(t *testing.T) {
 	e.connect("opencode")
 	e.edit(openFile, "http://127.0.0.1:20777/v1", "https://b.example")
 	e.write(openFileC, `{`)
-	if err := e.m.Connect("opencode", endpoint); !errors.Is(err, ErrUnparsable) || !errors.Is(err, ErrCredentialsWithheld) {
+	if err := e.m.Connect("opencode", endpoint); !errors.Is(err, ErrUnparsable) || !errors.Is(err, ErrCredentialsWithheld) || !errors.Is(err, ErrOldFileDisconnected) {
+		t.Errorf("got %v", err)
+	}
+	// With nothing disconnected before, the error does not say so.
+	if err := e.m.Connect("opencode", endpoint); !errors.Is(err, ErrUnparsable) || errors.Is(err, ErrOldFileDisconnected) {
 		t.Errorf("got %v", err)
 	}
 }

@@ -69,8 +69,37 @@ func TestRandomEdits(t *testing.T) {
 					aside   = map[string]bool{}   // saved, and not in the file
 					address = map[string]string{} // next to each bound value, when it was saved
 				)
+				withheld, taken := false, false // taken: our keys were taken out just now
+				// settle drops the originals that must not get next to what the user added.
+				settle := func(d document) {
+					base := addressOf[c.id]
+					foreign := false
+					for _, path := range bound {
+						known := saved[path] != "" && saved[path] == want[path] && address[path] == saved[base]
+						foreign = foreign || byUser(d, path) && !known
+					}
+					if !foreign {
+						return
+					}
+					if _, ok := want[base]; ok && !byUser(d, base) {
+						delete(want, base)
+						withheld = true
+					}
+					if !taken {
+						return
+					}
+					for _, s := range written[c.id] {
+						path := strings.Join(s.path, "/")
+						if _, ok := want[path]; ok && !aside[path] {
+							delete(want, path)
+							withheld = true
+						}
+					}
+				}
 				connect := func() {
 					d := parsed()
+					settle(d)
+					taken = false
 					for _, path := range bound {
 						if byUser(d, path) {
 							address[path] = want[addressOf[c.id]]
@@ -111,7 +140,7 @@ func TestRandomEdits(t *testing.T) {
 					}
 					removed := r.IntN(4) == 0
 					if removed { // someone takes out every key that Connect writes
-						edited = true
+						edited, taken = true, true
 						d := parsed()
 						for _, s := range written[c.id] {
 							e.ok(d.Delete(s.path))
@@ -147,7 +176,7 @@ func TestRandomEdits(t *testing.T) {
 					}
 				}
 				d := parsed()
-				withheld := false
+				settle(d)
 				for _, path := range bound {
 					if _, ok := want[path]; ok && !byUser(d, path) && address[path] != want[addressOf[c.id]] {
 						delete(want, path)
@@ -159,6 +188,21 @@ func TestRandomEdits(t *testing.T) {
 					t.Fatalf("round %d: withheld %v, got %v", i, withheld, err)
 				}
 				got := e.read(c.file)
+				// Directly, without the model: the address and all that is bound to it come
+				// from the same moment.
+				final, err := parseJSON([]byte(got))
+				e.ok(err)
+				if url := at(final, addressOf[c.id]); url != nil {
+					for _, path := range bound {
+						v := at(final, path)
+						if v == nil || byUser(d, path) && byUser(d, addressOf[c.id]) {
+							continue
+						}
+						if from := address[path]; jsonRaw(from) != url.Raw {
+							t.Fatalf("round %d: %s of %q is next to %s", i, path, from, url.Raw)
+						}
+					}
+				}
 				if !edited && got != text {
 					t.Fatalf("round %d: not restored exactly\n%s\nwant\n%s", i, got, text)
 				}
