@@ -45,6 +45,10 @@ func claudeSettings(e Endpoint) []setting {
 		{path: env("ANTHROPIC_DEFAULT_FABLE_MODEL"), raw: jsonRaw("main")},
 		{path: env("ANTHROPIC_DEFAULT_HAIKU_MODEL"), raw: jsonRaw("fast")},
 		{path: env("ANTHROPIC_API_KEY"), bound: true, when: switchedOn},
+		// Both go out with every request, for example to a gateway that wants them. The
+		// key of the helper comes as x-api-key, beside our token.
+		{path: env("ANTHROPIC_CUSTOM_HEADERS"), bound: true, when: notBlank},
+		{path: []string{"apiKeyHelper"}, bound: true, when: notBlank},
 	}
 	// Another provider goes before ANTHROPIC_BASE_URL.
 	for _, name := range []string{"BEDROCK", "VERTEX", "FOUNDRY", "MANTLE", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD"} {
@@ -81,6 +85,12 @@ func switchedOn(raw string) bool {
 		return false
 	}
 	return true
+}
+
+func notBlank(raw string) bool {
+	v, _ := decodeJSON(raw)
+	s, ok := v.(string)
+	return v != nil && (!ok || strings.TrimSpace(s) != "")
 }
 
 var modelAlias = regexp.MustCompile(`^(?i:default|best|fable|opus|sonnet|haiku|opusplan|inherit|main|fast)(\[1m\])?$`)

@@ -421,7 +421,7 @@ func TestNewCredentialsStayAwayFromOldAddress(t *testing.T) {
 		return `{"env": {"ANTHROPIC_BASE_URL": "https://gateway.example", "ANTHROPIC_AUTH_TOKEN": "gw"` + more + `}}`
 	}
 	for _, start := range []string{env(""), env(`, "ANTHROPIC_API_KEY": "` + userKey + `"`), `{"env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}}`} {
-		for _, add := range [][2]string{{"ANTHROPIC_API_KEY", "sk-new-personal"}, {"CLAUDE_CODE_USE_BEDROCK", "1"}, {"ANTHROPIC_AUTH_TOKEN", "new-token"}} {
+		for _, add := range [][2]string{{"ANTHROPIC_API_KEY", "sk-new-personal"}, {"CLAUDE_CODE_USE_BEDROCK", "1"}, {"ANTHROPIC_AUTH_TOKEN", "new-token"}, {"ANTHROPIC_CUSTOM_HEADERS", "X-New: 1"}} {
 			for _, replaced := range []bool{false, true} {
 				for connects := range 3 {
 					e := newEnv(t)
@@ -463,6 +463,89 @@ func TestOldCredentialStaysAwayFromSecondAddress(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	e.has(claudeFile, map[string]any{"env/ANTHROPIC_API_KEY": userKey, "env/ANTHROPIC_BASE_URL": nil})
+}
+
+// Headers and the key helper of a gateway are credentials of its address.
+func TestGatewayHeadersAndKeyHelper(t *testing.T) {
+	const (
+		headers = "X-Corp-Auth: corp-secret-1234"
+		helper  = "/opt/corp/print-key"
+		start   = `{"apiKeyHelper": "` + helper + `", "env": {"ANTHROPIC_BASE_URL": "https://gw.corp", "ANTHROPIC_CUSTOM_HEADERS": "` + headers + `"}}`
+	)
+	const path = "env/ANTHROPIC_CUSTOM_HEADERS"
+	open := func(t *testing.T) *env {
+		e := newEnv(t)
+		e.write(claudeFile, start)
+		changes, err := e.m.Preview("claude-code", endpoint)
+		e.ok(err)
+		seen := map[string]Change{}
+		for _, c := range changes {
+			seen[c.Path] = c
+		}
+		if h, k := seen["env.ANTHROPIC_CUSTOM_HEADERS"], seen["apiKeyHelper"]; h.Before != "****" || h.After != "" || k.Before != "****-key" || k.After != "" {
+			t.Errorf("preview %+v, %+v", h, k)
+		}
+		e.connect("claude-code")
+		e.has(claudeFile, map[string]any{path: nil, "apiKeyHelper": nil})
+		return e
+	}
+	t.Run("restored", func(t *testing.T) {
+		for _, edited := range []bool{false, true} {
+			e := open(t)
+			e.connect("claude-code")
+			if edited {
+				e.edit(claudeFile, "{", `{"a": 1, `)
+			}
+			e.disconnect("claude-code")
+			e.has(claudeFile, map[string]any{path: headers, "apiKeyHelper": helper, "env/ANTHROPIC_BASE_URL": "https://gw.corp"})
+			if !edited {
+				e.equal(claudeFile, start)
+			}
+		}
+	})
+	t.Run("another address", func(t *testing.T) {
+		e := open(t)
+		e.edit(claudeFile, "http://127.0.0.1:20777", "https://mine.example")
+		if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
+			t.Errorf("got %v", err)
+		}
+		e.has(claudeFile, map[string]any{path: nil, "apiKeyHelper": nil, "env/ANTHROPIC_BASE_URL": "https://mine.example"})
+	})
+	t.Run("added while connected", func(t *testing.T) {
+		for _, add := range []string{`"apiKeyHelper": "/new/helper"`, `"apiKeyHelper": "` + helper + `"`} {
+			for connects := range 3 {
+				e := newEnv(t)
+				e.write(claudeFile, gatewayConfig)
+				e.connect("claude-code")
+				e.edit(claudeFile, "{", "{"+add+",")
+				for range connects {
+					e.connect("claude-code")
+				}
+				if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
+					t.Errorf("%d connects: got %v", connects, err)
+				}
+				if got := e.read(claudeFile); !strings.Contains(got, add) || strings.Contains(got, "gateway") || strings.Contains(got, userKey) {
+					t.Errorf("%d connects: got %s", connects, got)
+				}
+			}
+		}
+	})
+	// Without the originals, what the user added stays and gets no address.
+	t.Run("originals lost", func(t *testing.T) {
+		for _, lose := range []func(*env) error{
+			func(e *env) error { return os.RemoveAll(e.data) },
+			func(e *env) error { return e.secrets.Delete(keyName) },
+		} {
+			e := open(t)
+			e.edit(claudeFile, "{", `{"apiKeyHelper": "/new/helper",`)
+			e.edit(claudeFile, `"env": {`, `"env": {"ANTHROPIC_CUSTOM_HEADERS": "X-New: 1",`)
+			e.ok(lose(e))
+			if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrOriginalsLost) {
+				t.Errorf("got %v", err)
+			}
+			e.has(claudeFile, map[string]any{path: "X-New: 1", "apiKeyHelper": "/new/helper", "env/ANTHROPIC_BASE_URL": nil, "env/ANTHROPIC_AUTH_TOKEN": nil})
+		}
+	})
 }
 
 func TestOpenCodeNewKeyStaysAwayFromOldAddress(t *testing.T) {

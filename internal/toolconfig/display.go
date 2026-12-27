@@ -41,6 +41,9 @@ func display(name, raw string, decode func(string) (any, error)) string {
 
 func mask(name string, v any) any {
 	if sensitiveName.MatchString(name) {
+		if _, ok := v.(string); ok {
+			return "****" // several headers in one text: its end is no hint
+		}
 		return maskAll(v)
 	}
 	if secretName.MatchString(name) {

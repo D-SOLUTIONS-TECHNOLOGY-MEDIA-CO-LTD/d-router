@@ -414,7 +414,10 @@ func TestBypassSettings(t *testing.T) {
 		{"inherit", `{"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"inherit"}}`, "env/CLAUDE_CODE_SUBAGENT_MODEL", false},
 		{"top id", `{"model":"model-x"}`, "model", true},
 		{"top alias", `{"model":"opusplan"}`, "model", false},
-		{"helper", `{"apiKeyHelper":"echo x"}`, "apiKeyHelper", false}, // the token goes first
+		{"helper", `{"apiKeyHelper":"echo x"}`, "apiKeyHelper", true}, // its key would come as x-api-key
+		{"no helper", `{"apiKeyHelper":""}`, "apiKeyHelper", false},
+		{"headers", `{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-A: 1\nX-B: 2"}}`, "env/ANTHROPIC_CUSTOM_HEADERS", true},
+		{"no headers", `{"env":{"ANTHROPIC_CUSTOM_HEADERS":" \n"}}`, "env/ANTHROPIC_CUSTOM_HEADERS", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -520,6 +523,7 @@ func TestMasking(t *testing.T) {
 		{"apiKey", `"abcdefg1234"`, "****"},
 		{"password", `12`, "****"},
 		{"apiKeyHelper", `"cat /very/long/path"`, "****path"},
+		{"ANTHROPIC_CUSTOM_HEADERS", `"X-Corp-Auth: secret"`, "****"},
 		{"model", `"abcdefgh1234"`, "abcdefgh1234"},
 		{"headers", `{"Authorization": "Bearer 0123456789"}`, `{"Authorization":"****6789"}`},
 		{"headers", `{"X-Org": "acme", "X-N": [1]}`, `{"X-N":["****"],"X-Org":"****"}`},

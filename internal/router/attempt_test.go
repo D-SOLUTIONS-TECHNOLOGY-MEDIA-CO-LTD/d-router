@@ -21,6 +21,8 @@ var toolHeader = http.Header{
 	"X-Forwarded-For": {"local"}, "Proxy-Authorization": {"local"}, "Te": {"local"},
 	"Connection": {"keep-alive, x-hop"}, "X-Hop": {"local"}, "Accept-Encoding": {"local"},
 	"Content-Encoding": {"local"}, "Content-Length": {"99999"}, "Host": {"local"},
+	"X-Corp-Auth": {"local"}, "X-Authentik-Jwt": {"local"}, "X-Amz-Security-Token": {"local"}, "X-Client-Secret": {"local"},
+	"X-Apikey": {"local"}, "Session_id": {"local"}, "X-Cookies": {"local"}, "X-Db-Password": {"local"}, "Aws-Credentials": {"local"},
 	"Anthropic-Beta": {"b1", "b2"}, "User-Agent": {"tool/1"}, "X-Custom": {"c"},
 }
 
@@ -66,6 +68,38 @@ func TestHeaders(t *testing.T) {
 	}
 	if f.client.CheckRedirect != nil {
 		t.Error("the HTTP client was modified")
+	}
+}
+
+// Every format has a provider that gets the tool's header.
+func TestHeadersInAllFormats(t *testing.T) {
+	const responsesOK = `{"id":"r","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}]}`
+	for _, c := range []struct {
+		client              provider.Format
+		id, request, answer string
+		beta                string // a header the provider knows
+	}{
+		{provider.Messages, "anthropic", messagesRequest, messagesOK, "Anthropic-Beta"},
+		{provider.Chat, "openai", chatRequest, chatOK, "Openai-Beta"},
+		{provider.Responses, "openai", `{"model":"main","input":"hi"}`, responsesOK, "Openai-Beta"},
+	} {
+		for _, stream := range []bool{false, true} {
+			f := newFixture(t, c.id+"/a")
+			f.handle(c.id, reply(200, c.answer))
+			h := http.Header{"X-Corp-Auth": {"secret"}, "x-corp-auth": {"secret"}, "X-Custom": {"c"}, c.beta: {"b"}}
+			// The answer to a streaming call has the wrong form here. Only the request counts.
+			_, _, err := f.do(Call{Client: c.client, Model: "main", Body: []byte(c.request), Header: h, Stream: stream})
+			if err != nil && !stream {
+				t.Fatalf("%s: %v", c.client, err)
+			}
+			seen := f.seen(c.id)
+			if len(seen) == 0 {
+				t.Fatalf("%s: no request", c.client)
+			}
+			if got := seen[0].header; got.Get("X-Corp-Auth") != "" || got.Get(c.beta) != "b" || got.Get("X-Custom") != "c" {
+				t.Errorf("%s stream=%v: %v", c.client, stream, got)
+			}
+		}
 	}
 }
 

@@ -18,6 +18,7 @@ func TestRandomEdits(t *testing.T) {
 		"claude-code": {
 			"env/ANTHROPIC_BASE_URL", "env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_DEFAULT_OPUS_MODEL", "env/ANTHROPIC_DEFAULT_HAIKU_MODEL",
 			"env/ANTHROPIC_API_KEY", "env/ANTHROPIC_MODEL", "env/CLAUDE_CODE_USE_BEDROCK", "model", "availableModels",
+			"env/ANTHROPIC_CUSTOM_HEADERS", "apiKeyHelper",
 			"env/FOO", "env/BAR", "theme", "hooks/x/y",
 		},
 		"opencode": {
@@ -33,6 +34,7 @@ func TestRandomEdits(t *testing.T) {
 	}
 	addressOf := map[string]string{"claude-code": "env/ANTHROPIC_BASE_URL", "opencode": "provider/d-router/options/baseURL", "codex": "model_providers/d-router/base_url"}
 	bound := []string{"env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_API_KEY", "env/CLAUDE_CODE_USE_BEDROCK", "provider/d-router/options/apiKey",
+		"env/ANTHROPIC_CUSTOM_HEADERS", "apiKeyHelper",
 		"model_providers/d-router/experimental_bearer_token", "model_providers/d-router/env_key",
 		"model_providers/d-router/http_headers/X-A"}
 	written := map[string][]setting{}

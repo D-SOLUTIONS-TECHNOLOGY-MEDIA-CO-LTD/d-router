@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,6 +18,11 @@ var private = []string{
 	"Host", "Content-Length", "Content-Encoding", "Accept-Encoding", "Origin", "Referer", "Forwarded",
 	"Connection", "Keep-Alive", "Te", "Trailer", "Transfer-Encoding", "Upgrade", "Expect",
 }
+
+// credential matches header names that look like a secret of the user or a mark of a
+// login. Custom headers for a gateway reach us too, from the shell or from project
+// settings, and must not go on to a provider.
+var credential = regexp.MustCompile(`(?i)auth|token|key|secret|cookie|session|password|credential|jwt`)
 
 // upstreamHeader builds the header of a request. tool is the header of the tool if
 // the provider speaks its format, and nil otherwise.
@@ -41,7 +47,8 @@ func upstreamHeader(d provider.Definition, key string, tool http.Header, stream 
 	return h
 }
 
-// forwarded returns the headers of the tool that a provider may see.
+// forwarded returns the headers of the tool that a provider may see: all but the
+// private ones, since tools send some that we do not know, such as beta flags.
 func forwarded(tool http.Header) http.Header {
 	hop := []string{}
 	for name, values := range tool {
@@ -57,7 +64,7 @@ func forwarded(tool http.Header) http.Header {
 	h := http.Header{}
 	for name, values := range tool {
 		name = http.CanonicalHeaderKey(name)
-		if slices.Contains(private, name) || slices.Contains(hop, name) ||
+		if slices.Contains(private, name) || slices.Contains(hop, name) || credential.MatchString(name) ||
 			strings.HasPrefix(name, "Proxy-") || strings.HasPrefix(name, "X-Forwarded-") {
 			continue
 		}

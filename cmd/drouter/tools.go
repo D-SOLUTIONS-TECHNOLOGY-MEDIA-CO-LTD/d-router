@@ -133,7 +133,7 @@ func (a *app) showChanges(m *toolconfig.Manager, tool toolconfig.ToolStatus, e t
 		}
 	}
 	if aside != nil {
-		a.print("Set aside until you disconnect, because they would bypass D-Router or not work with it:\n")
+		a.print("Set aside until you disconnect, because they would bypass D-Router, not work with it or send it your other credentials:\n")
 		for _, c := range aside {
 			a.print("  %s (now %s)\n", c.Path, c.Before)
 		}
