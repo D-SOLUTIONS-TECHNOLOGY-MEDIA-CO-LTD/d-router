@@ -22,7 +22,8 @@ const (
 	Responses Format = "responses"
 )
 
-const presetCustom = "custom"
+// PresetCustom is the preset of a provider with a base URL of its own.
+const PresetCustom = "custom"
 
 // Definition describes how to call one configured provider.
 type Definition struct {
@@ -82,7 +83,7 @@ func bearer(d Definition) Definition {
 // Resolve returns the definition of p: the catalog row named by p.Preset,
 // under the instance ID p.ID. BaseURL is only used by the custom preset.
 func Resolve(p config.Provider) (Definition, error) {
-	if p.Preset == presetCustom {
+	if p.Preset == PresetCustom {
 		base, err := customBaseURL(p.BaseURL)
 		if err != nil {
 			return Definition{}, fmt.Errorf("provider %q: %w", p.ID, err)
