@@ -15,7 +15,9 @@ import (
 
 // ErrNotEditable is a kind of ErrUnparsable: the file is fine, but a setting is
 // written in a way that we do not change, for example inside an inline table.
-var ErrNotEditable = fmt.Errorf("%w: a setting is in a form that cannot be changed safely, write inline tables as [sections] first", ErrUnparsable)
+var ErrNotEditable = fmt.Errorf("%w: a setting is in a form that cannot be changed safely", ErrUnparsable)
+
+var errInlineTable = fmt.Errorf("%w, write inline tables as [sections] first", ErrNotEditable)
 
 // tomlDoc edits TOML line by line. go-toml checks every edit: if the file then has
 // not exactly the expected values, the edit is refused and the document stays as it is.
@@ -23,6 +25,11 @@ var ErrNotEditable = fmt.Errorf("%w: a setting is in a form that cannot be chang
 // Blank lines: a new section gets one in front of it, and new root keys get one behind
 // them if there were none. Delete takes the same line out again. A file that ends
 // without a line break keeps doing so.
+//
+// What was deleted comes back as it was spelled, with some exceptions if the file was
+// changed meanwhile. Its line breaks follow the file as it is then, and a file with any
+// CRLF counts as CRLF. A section comes back as an inline table if the file cannot take
+// it as a section any more. A comment added behind one of our values goes away with it.
 type tomlDoc struct {
 	bom   bool
 	nl    string
@@ -156,7 +163,7 @@ func (d *tomlDoc) Get(path []string) (*value, error) {
 	}
 	if i := d.find(path); i >= 0 {
 		l := d.lines[i]
-		v := &value{Raw: d.text[l.val:l.stop], Source: d.text[l.start:d.keyLineEnd(i)]}
+		v := &value{NL: d.nl, Raw: d.text[l.val:l.stop], Source: d.text[l.start:d.keyLineEnd(i)]}
 		d.position(v, i)
 		return v, nil
 	}
@@ -171,7 +178,7 @@ func (d *tomlDoc) Get(path []string) (*value, error) {
 	if !ok {
 		return nil, ErrNotEditable
 	}
-	v := &value{Raw: strings.TrimSpace(raw), Index: -1}
+	v := &value{NL: d.nl, Raw: strings.TrimSpace(raw), Index: -1}
 	regions := d.regions(path)
 	for _, r := range regions {
 		v.Source += d.text[r[0]:r[1]]
@@ -180,8 +187,16 @@ func (d *tomlDoc) Get(path []string) (*value, error) {
 		return v, nil
 	}
 	start := regions[0][0]
-	if i := slices.IndexFunc(d.lines, func(l tomlLine) bool { return l.start == start }); d.lines[i].kind == keyLine {
+	i := slices.IndexFunc(d.lines, func(l tomlLine) bool { return l.start == start })
+	above := i - 1
+	for above >= 0 && !isHeader(d.lines[above]) {
+		above--
+	}
+	if d.lines[i].kind == keyLine {
 		d.position(v, i)
+	} else if above >= 0 && d.lines[above].array == 0 {
+		v.After = d.lines[above].path
+		v.Lead = d.text[d.keysEnd(above):start]
 	} else if at := d.behind(path); at <= start {
 		v.Lead = d.text[at:start]
 	}
@@ -246,12 +261,13 @@ func (d *tomlDoc) Delete(path []string) error {
 	}
 	text += d.text[last:]
 	if len(regions) == 0 || !d.accept(text, want, path) {
-		return ErrNotEditable
+		return d.refusal(path)
 	}
 	return nil
 }
 
 func (d *tomlDoc) Set(path []string, v value) error {
+	v = d.converted(v)
 	x, err := decodeTOML(v.Raw)
 	if err != nil {
 		return err
@@ -281,7 +297,28 @@ func (d *tomlDoc) Set(path []string, v value) error {
 			return nil
 		}
 	}
+	return d.refusal(path)
+}
+
+// refusal returns the reason why the value at path cannot be changed.
+func (d *tomlDoc) refusal(path []string) error {
+	for _, l := range d.lines {
+		if l.kind == keyLine && len(l.path) < len(path) && hasPrefix(path, l.path) && d.text[l.val] == '{' {
+			return errInlineTable
+		}
+	}
 	return ErrNotEditable
+}
+
+// converted returns v with the line breaks of this file, if the user changed them.
+func (d *tomlDoc) converted(v value) value {
+	if v.NL == "" || v.NL == d.nl {
+		return v
+	}
+	for _, s := range []*string{&v.Raw, &v.Source, &v.Lead} {
+		*s = strings.ReplaceAll(strings.ReplaceAll(*s, "\r\n", "\n"), "\n", d.nl)
+	}
+	return v
 }
 
 // accept takes text over if the file it makes has the values of want.
@@ -323,6 +360,14 @@ func (d *tomlDoc) added(path []string, v value) (texts []string) {
 	table, name := path[:len(path)-1], tomlKey(path[len(path)-1])
 
 	if strings.HasPrefix(strings.TrimLeft(v.Source, blanks), "[") {
+		if s, ok := d.section(v.After); ok && s >= 0 {
+			at := d.keysEnd(s)
+			if strings.HasPrefix(d.text[at:d.trivia(at)], v.Lead) {
+				insert(at+len(v.Lead), v.Source)
+			} else {
+				insert(d.sectionEnd(s), v.Source)
+			}
+		}
 		at := d.behind(path)
 		if strings.HasPrefix(d.text[at:d.trivia(at)], v.Lead) {
 			at += len(v.Lead)
@@ -375,6 +420,14 @@ func (d *tomlDoc) added(path []string, v value) (texts []string) {
 		insert(len(d.text), sep+"["+tomlPath(table)+"]"+d.nl+line(name))
 	}
 	return texts
+}
+
+// keysEnd returns the end of the last key of a section, or of its header.
+func (d *tomlDoc) keysEnd(header int) int {
+	if keys := d.keys(header); len(keys) > 0 {
+		return d.lines[keys[len(keys)-1]].end
+	}
+	return d.sectionStart(header)
 }
 
 // behind returns where the sections of a table at path go: behind the table around it.

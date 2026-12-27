@@ -89,10 +89,12 @@ type value struct {
 	Raw   string
 	Index int    // position in its container, negative for the end
 	Lead  string // comments in front of it, which stay when it is deleted
-	// After is the path of the key in front of it, if there is one. TOML only.
+	// After is the path of the key or section in front of it, if there is one. TOML only.
 	After []string `json:",omitempty"`
 	// Source is everything that Delete takes out, if that is more than Raw. TOML only.
 	Source string `json:",omitempty"`
+	// NL is the line break of the file it is from. TOML only.
+	NL string `json:",omitempty"`
 	// Address is set for the original of a bound setting: the address it was next to.
 	Address *string
 }
@@ -109,11 +111,16 @@ type setting struct {
 	// needed is set for a value without which the tool rejects its container. Ours
 	// stays if the user has something else in there.
 	needed bool
+	// optional is set for a value we only write if there is none. What the user does
+	// with it later is their choice, and says nothing about the connection.
+	optional bool
 }
 
 // changes reports whether connecting changes the key, which has the value cur now.
 func (s *setting) changes(doc document, cur *value) bool {
 	switch {
+	case s.optional:
+		return cur == nil
 	case s.when != nil:
 		return cur != nil && s.when(cur.Raw)
 	case s.whenIn != nil:
@@ -138,7 +145,8 @@ type tool struct {
 	// keepAddress is set if the tool would send credentials without an address to some
 	// default server. Then our address stays next to credentials the user added to it.
 	keepAddress bool
-	// reverse makes disconnecting go backwards and remove our containers at once.
+	// reverse makes disconnecting undo the steps of connecting one by one, the last one
+	// first. Each original is taken right before its step then, not from the whole file.
 	reverse bool
 }
 
@@ -218,7 +226,7 @@ func (t *tool) inspect(path string, h header) (connected, modified bool) {
 	for i, k := range h.Keys {
 		v, err := doc.Get(k.Path)
 		ours := err == nil && rec.holds(t, i, v)
-		modified = modified || !ours
+		modified = modified || !ours && !t.isOptional(k.Path)
 		address = address || ours && slices.Equal(k.Path, t.baseURL)
 		selected = selected || ours && slices.Equal(k.Path, t.selector)
 	}
@@ -294,13 +302,40 @@ func (t *tool) plan(path string, doc document, e Endpoint) ([]step, error) {
 	return steps, nil
 }
 
+// skipDeclined drops the steps for optional values that the user has deleted from a
+// connection, described by h, that is still in the file.
+func (t *tool) skipDeclined(path string, doc document, h header, steps []step) error {
+	if h.File != path {
+		return nil
+	}
+	rec, connected := &record{header: h}, false
+	for i, k := range h.Keys {
+		v, err := doc.Get(k.Path)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, path)
+		}
+		connected = connected || v != nil && rec.holds(t, i, v) && !t.isOptional(k.Path)
+	}
+	for i, s := range steps {
+		if connected && s.optional && s.cur == nil && rec.find(s.path) >= 0 {
+			steps[i].apply, steps[i].target = false, ""
+		}
+	}
+	return nil
+}
+
 // apply does the steps in doc.
 func (t *tool) apply(path string, doc document, steps []step) error {
-	for _, s := range steps {
+	for i, s := range steps {
 		if t.same(s.cur, s.target) {
 			continue
 		}
 		var err error
+		if t.reverse {
+			if steps[i].cur, err = doc.Get(s.path); err != nil {
+				return fmt.Errorf("%w: %s", err, path)
+			}
+		}
 		if s.target == "" {
 			err = doc.Delete(s.path)
 		} else {
@@ -332,6 +367,10 @@ func (m *Manager) Preview(id string, e Endpoint) ([]Change, error) {
 	}
 	steps, err := t.plan(path, doc, e)
 	if err != nil {
+		return nil, err
+	}
+	h, _ := m.vault.readHeader(t.id)
+	if err := t.skipDeclined(path, doc, h, steps); err != nil {
 		return nil, err
 	}
 	if err := t.apply(path, doc, steps); err != nil {
@@ -447,6 +486,19 @@ func (m *Manager) connect(t *tool, e Endpoint, old *left) error {
 		old.add(prior.notices)
 		dirs, prior = prior.Dirs, nil
 	}
+	if prior != nil {
+		if err := t.skipDeclined(path, doc, prior.header, steps); err != nil {
+			return err
+		}
+	}
+	edited, err := t.parseFile(path, cur)
+	if err != nil {
+		return err
+	}
+	if err := t.apply(path, edited, steps); err != nil {
+		return err
+	}
+	out := edited.Bytes()
 	rec, err := t.newRecord(prior, path, doc, steps, cur)
 	if err != nil {
 		return err
@@ -455,10 +507,6 @@ func (m *Manager) connect(t *tool, e Endpoint, old *left) error {
 	rec.addDirs(dirs)
 	rec.addDirs(missingDirs(filepath.Dir(target)))
 
-	if err := t.apply(path, doc, steps); err != nil {
-		return err
-	}
-	out := doc.Bytes()
 	if err := t.verify(out, steps); err != nil {
 		return err
 	}

@@ -30,7 +30,14 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 		i := prior.find(s.path)
 		marked := containsPath(marks, s.path)
 		ours := i >= 0 && (marked || prior.holds(t, i, s.cur) || gone && s.cur == nil)
-		if !s.apply && !ours {
+		if s.optional && i >= 0 && !s.apply && (s.cur == nil || !ours) {
+			// The user deleted or changed it. Remember that.
+			k := keyState{Path: s.path}
+			k.Written = []string{k.hash(t, rec.Salt, nil)}
+			rec.add(k, nil)
+			continue
+		}
+		if !s.apply && !ours && !marked {
 			continue
 		}
 		k, orig := keyState{Path: s.path}, s.cur
@@ -198,6 +205,8 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 			}
 		case cur != nil:
 			err = doc.Set(k.Path, *orig)
+		case t.reverse:
+			err = doc.Set(k.Path, *orig)
 		default:
 			moved = append(moved, back{k.Path, *orig})
 		}
@@ -282,6 +291,9 @@ func (t *tool) compare(doc document, rec *record, marks [][]string) (st state, e
 	// Not counting the user's own address and credentials: are all our keys absent?
 	absent, replaced, originals := true, st.foreign, false
 	for i, k := range rec.Keys {
+		if t.isOptional(k.Path) {
+			continue
+		}
 		cur, err := doc.Get(k.Path)
 		if err != nil {
 			return st, err
@@ -302,6 +314,13 @@ func (t *tool) compare(doc document, rec *record, marks [][]string) (st state, e
 	st.gone = absent && !replaced
 	st.withheld = st.withheld || absent && replaced && originals
 	return st, nil
+}
+
+// isOptional reports whether path is a setting that is not part of the connection.
+func (t *tool) isOptional(path []string) bool {
+	return slices.ContainsFunc(t.settings(Endpoint{Port: 1, Key: "x"}), func(s setting) bool {
+		return s.optional && slices.Equal(s.path, path)
+	})
 }
 
 func (t *tool) isNeeded(path []string) bool {
@@ -497,6 +516,9 @@ func (t *tool) leftovers(doc document, rec *record) ([][]string, error) {
 		is := s.secret || s.raw != "" && t.same(cur, s.raw)
 		if slices.Equal(s.path, t.baseURL) {
 			is = localURL.MatchString(t.text(cur))
+		}
+		if s.optional && rec != nil && len(rec.Keys) > 0 && rec.find(s.path) < 0 {
+			is = false // the user had it before
 		}
 		if is {
 			ours = append(ours, s.path)

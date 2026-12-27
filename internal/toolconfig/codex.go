@@ -46,6 +46,9 @@ func codexSettings(e Endpoint) []setting {
 	all := []setting{
 		{path: []string{"model"}, raw: tomlRaw("main")},
 		{path: []string{"model_provider"}, raw: tomlRaw("d-router")},
+		// Codex does not know our models and would take 272000 for them. Compaction comes
+		// at 90 % of this (protocol/src/openai_models.rs), early enough for most models.
+		{path: []string{"model_context_window"}, raw: "128000", optional: true},
 		// Codex does not start if a provider has no name.
 		{path: codexProvider("name"), raw: tomlRaw("D-Router"), needed: true},
 		{path: codexProvider("base_url"), raw: tomlRaw(fmt.Sprintf("http://127.0.0.1:%d/v1", e.Port))},

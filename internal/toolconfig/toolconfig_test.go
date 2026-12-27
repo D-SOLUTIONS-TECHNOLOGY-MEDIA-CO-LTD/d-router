@@ -523,6 +523,10 @@ func TestMasking(t *testing.T) {
 		{"model", `"abcdefgh1234"`, "abcdefgh1234"},
 		{"headers", `{"Authorization": "Bearer 0123456789"}`, `{"Authorization":"****6789"}`},
 		{"headers", `{"X-Org": "acme", "X-N": [1]}`, `{"X-N":["****"],"X-Org":"****"}`},
+		{"query_params", `{"api-version": "2024-01", "n": 1}`, `{"api-version":"****","n":"****"}`},
+		{"auth", `{"command": "print-it", "args": ["--for", "me"], "cwd": "/x"}`, `{"args":["****","****"],"command":"****","cwd":"****"}`},
+		{"d-router", `{"aws": {"profile": "p"}, "gateway_oauth": {"a": {"b": "c"}}, "name": "n"}`, `{"aws":{"profile":"****"},"gateway_oauth":{"a":{"b":"****"}},"name":"n"}`},
+		{"author", `"me"`, "me"},
 		{"baseURL", `"https://host/v1?sig=abc&v=2&raw#top"`, "https://host/v1?sig=****&v=****&****#****"},
 		{"baseURL", `"https://host/v1?user=me@corp.com&key=SECRET"`, "https://host/v1?user=****&key=****"},
 		{"baseURL", `"https://host/v1?sig=SEC@RET"`, "https://host/v1?sig=****"},
@@ -652,5 +656,43 @@ func TestReplacedFileStays(t *testing.T) {
 	e.disconnect("claude-code")
 	if got := decoded(t, e.read(claudeFile)); fmt.Sprint(got) != "map[]" {
 		t.Errorf("got %v", got)
+	}
+}
+
+// The JSON tools leave the comments of keys that are set aside in the file.
+func TestJSONCommentsAreKept(t *testing.T) {
+	e := newEnv(t)
+	file := ".config/opencode/opencode.jsonc"
+	text := `{
+  // 1
+  "enabled_providers": ["x"],
+  // 2
+  "disabled_providers": ["d-router"],
+  // 3
+  "provider": {
+    "d-router": {
+      "options": {
+        // 4
+        "headers": {"a": "b"},
+        // 5
+        "timeout": 1
+      }
+    }
+  },
+  "theme": "dark"
+}
+`
+	e.write(file, text)
+	e.connect("opencode")
+	e.edit(file, `"dark"`, `"light"`)
+	e.disconnect("opencode")
+	got := e.read(file)
+	for _, c := range []string{"// 1", "// 2", "// 3", "// 4", "// 5"} {
+		if strings.Count(got, c) != 1 {
+			t.Errorf("%s is not there once", c)
+		}
+	}
+	if t.Failed() {
+		t.Log(got)
 	}
 }

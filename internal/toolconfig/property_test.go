@@ -28,7 +28,7 @@ func TestRandomEdits(t *testing.T) {
 		"codex": {
 			"model_providers/d-router/base_url", "model_providers/d-router/experimental_bearer_token", "model_providers/d-router/env_key",
 			"model_providers/d-router/name", "model_providers/d-router/http_headers/X-A", "model_providers/d-router/stream_max_retries",
-			"model", "model_provider", "model_providers/other/name", "profile", "review_model", "agents/default_subagent_model", "tui/theme", "x/y/z",
+			"model", "model_provider", "model_context_window", "model_providers/other/name", "profile", "review_model", "agents/default_subagent_model", "tui/theme", "x/y/z",
 		},
 	}
 	addressOf := map[string]string{"claude-code": "env/ANTHROPIC_BASE_URL", "opencode": "provider/d-router/options/baseURL", "codex": "model_providers/d-router/base_url"}
@@ -37,7 +37,7 @@ func TestRandomEdits(t *testing.T) {
 		"model_providers/d-router/http_headers/X-A"}
 	written := map[string][]setting{}
 	for _, tool := range append(jsonTools(), codexTool()) {
-		written[tool.id] = slices.DeleteFunc(tool.settings(endpoint), func(s setting) bool { return s.raw == "" })
+		written[tool.id] = slices.DeleteFunc(tool.settings(endpoint), func(s setting) bool { return s.raw == "" || s.optional })
 	}
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
@@ -180,7 +180,7 @@ func TestRandomEdits(t *testing.T) {
 							v := at(d, path)
 							if v != nil && (strings.HasPrefix(v.Raw, `"user`) || strings.HasPrefix(v.Raw, `"edit`)) {
 								want[path] = strings.Trim(v.Raw, `"`)
-							} else if s, ok := saved[path]; ok && (v != nil || aside[path]) {
+							} else if s, ok := saved[path]; ok && path != "model_context_window" && (v != nil || aside[path]) {
 								want[path] = s
 							} else {
 								delete(want, path)

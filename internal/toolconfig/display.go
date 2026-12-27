@@ -10,10 +10,11 @@ import (
 
 var (
 	secretName = regexp.MustCompile(`(?i)token|key|secret|password|helper|authorization|credential|cookie`)
-	headerName = regexp.MustCompile(`(?i)headers$`)
-	urlUser    = regexp.MustCompile(`://[^/?#\s]*@`)
-	urlQuery   = regexp.MustCompile(`\?[^#\s]*`)
-	urlRest    = regexp.MustCompile(`#\S*`)
+	// Everything below these names is masked, whatever it is called.
+	sensitiveName = regexp.MustCompile(`(?i)headers$|^(query_params|auth|aws|gateway_oauth)$`)
+	urlUser       = regexp.MustCompile(`://[^/?#\s]*@`)
+	urlQuery      = regexp.MustCompile(`\?[^#\s]*`)
+	urlRest       = regexp.MustCompile(`#\S*`)
 )
 
 // display returns a value for people. Strings come without quotes.
@@ -39,7 +40,7 @@ func display(name, raw string, decode func(string) (any, error)) string {
 }
 
 func mask(name string, v any) any {
-	if headerName.MatchString(name) {
+	if sensitiveName.MatchString(name) {
 		return maskAll(v)
 	}
 	if secretName.MatchString(name) {

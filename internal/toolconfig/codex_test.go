@@ -143,6 +143,7 @@ func TestCodexOwnProviderIsSetAside(t *testing.T) {
 	e.ok(err)
 	want := []Change{
 		{"model", "x", "main"},
+		{"model_context_window", "", "128000"},
 		{"model_providers.d-router.name", "Mine", "D-Router"},
 		{"model_providers.d-router.base_url", "https://own.example/v1", localURLText},
 		{"model_providers.d-router.wire_api", "", "responses"},
@@ -317,4 +318,173 @@ func TestCodexNotEditable(t *testing.T) {
 	}
 	e.disconnect("codex") // it was never connected
 	e.equal(codexPath, text)
+}
+
+// The user, or an editor, changes all line breaks while connected.
+func TestCodexLineBreaksConverted(t *testing.T) {
+	for _, text := range []string{
+		"a = 1\nmodel_provider = \"openai\"",
+		"# m\nmodel = \"x\" # y\n\n# p\nmodel_provider = \"openai\"\n\n[tui]\n",
+		"model = \"\"\"\nx\n\"\"\"\nb = 1\n",
+		ownProvider,
+		strings.Replace(ownProvider, "env_key", "auth = { command = \"c\",\n  args = [\n  \"x\",\n] }\nenv_key", 1),
+	} {
+		crlf := strings.ReplaceAll(text, "\n", "\r\n")
+		for _, c := range [][2]string{{text, crlf}, {crlf, text}} {
+			for _, times := range []int{1, 2} {
+				e := newEnv(t)
+				e.write(codexPath, c[0])
+				for range times {
+					e.connect("codex")
+				}
+				got := strings.ReplaceAll(e.read(codexPath), "\r\n", "\n")
+				if c[1] == crlf {
+					got = strings.ReplaceAll(got, "\n", "\r\n")
+				}
+				e.write(codexPath, got)
+				e.disconnect("codex")
+				e.equal(codexPath, c[1])
+			}
+		}
+	}
+}
+
+// Every comment between keys that are set aside is kept once.
+func TestCodexKeepsCommentsBetweenSections(t *testing.T) {
+	table := "[model_providers.d-router]\nname = \"Mine\"\n# url\nbase_url = \"https://own.example\"\n# key\nenv_key = \"K\"\n# after key\n"
+	for _, text := range []string{
+		table + "\n[model_providers.d-router.http_headers]\nA = \"b\"\n\n# about auth\n[model_providers.d-router.auth]\ncommand = \"c\"\n\n[tui]\ntheme = \"dark\"\n",
+		table + "\n# about auth\n[model_providers.d-router.auth]\ncommand = \"c\"\n# about headers\n[model_providers.d-router.http_headers]\nA = \"b\"\n# in it\n\n# about aws\n\n# more\n[model_providers.d-router.aws]\nprofile = \"p\"\n# about tui\n[tui]\ntheme = \"dark\"\n",
+		"[model_providers.d-router]\nname = \"n\"\n[model_providers.d-router.auth]\n[model_providers.d-router.http_headers]\nA = \"b\"\n[tui]\ntheme = \"dark\"\n",
+		"# 1\nmodel = \"x\"\n# 2\nprofile = \"p\"\n# 3\nreview_model = \"r\"\n# 4\nmodel_provider = \"q\"\n# 5\n\n[profiles.p]\nmodel = \"y\"\n[tui]\ntheme = \"dark\"\n",
+	} {
+		for _, times := range []int{1, 2} {
+			e := newEnv(t)
+			e.write(codexPath, text)
+			for range times {
+				e.connect("codex")
+			}
+			e.edit(codexPath, `"dark"`, `"light"`)
+			e.disconnect("codex")
+			e.equal(codexPath, strings.Replace(text, `"dark"`, `"light"`, 1))
+		}
+	}
+}
+
+func TestCodexContextWindow(t *testing.T) {
+	const ours, key = "model_context_window = 128000", "model_context_window"
+	check := func(e *env, want any) {
+		t.Helper()
+		e.has(codexPath, map[string]any{key: want})
+		if s := e.status("codex"); !s.Connected || s.UserModified {
+			t.Errorf("status %+v", s)
+		}
+	}
+	t.Run("the user's own", func(t *testing.T) {
+		for _, own := range []string{"64000", "128000"} {
+			e := newEnv(t)
+			text := key + " = " + own + " # mine\nmodel_auto_compact_token_limit = 5\n"
+			e.write(codexPath, text)
+			e.connect("codex")
+			e.connect("codex")
+			e.edit(codexPath, "# mine", "# still mine")
+			e.disconnect("codex")
+			e.equal(codexPath, strings.Replace(text, "# mine", "# still mine", 1))
+		}
+	})
+	t.Run("ours is removed", func(t *testing.T) {
+		e := newEnv(t)
+		e.write(codexPath, "a = 1\n")
+		e.connect("codex")
+		e.connect("codex")
+		check(e, int64(128000))
+		e.edit(codexPath, "a = 1", "a = 2")
+		e.disconnect("codex")
+		e.equal(codexPath, "a = 2\n")
+	})
+	for name, to := range map[string]string{"changed": key + " = 64000", "deleted": ""} {
+		t.Run(name, func(t *testing.T) {
+			var want any
+			after := "a = 1\n"
+			if to != "" {
+				want, after = int64(64000), "a = 1\n"+to+"\n"
+			}
+			e := newEnv(t)
+			e.write(codexPath, "a = 1\n")
+			e.connect("codex")
+			first := e.read(codexPath)
+			e.edit(codexPath, ours+"\n", strings.TrimPrefix(to+"\n", "\n"))
+			check(e, want)
+			changes, err := e.m.Preview("codex", endpoint)
+			if e.ok(err); len(changes) != 0 {
+				t.Errorf("preview %v", changes)
+			}
+			for range 3 {
+				e.connect("codex")
+				check(e, want)
+			}
+			second := e.read(codexPath)
+			e.write(codexPath, first) // an older file: this one is ours
+			e.disconnect("codex")
+			e.equal(codexPath, "a = 1\n")
+
+			e = newEnv(t)
+			e.write(codexPath, "a = 1\n")
+			e.connect("codex")
+			e.write(codexPath, second)
+			e.connect("codex")
+			e.disconnect("codex")
+			e.has(codexPath, decodedAs(t, codexPath, after).(map[string]any))
+			e.has(codexPath, map[string]any{key: want, "model": nil})
+		})
+	}
+	t.Run("a new connection", func(t *testing.T) {
+		e := newEnv(t)
+		e.write(codexPath, "a = 1\n")
+		e.connect("codex")
+		e.write(codexPath, "a = 1\n") // all of it was taken out
+		e.connect("codex")
+		check(e, int64(128000))
+	})
+}
+
+func TestCodexRefusalNamesTheReason(t *testing.T) {
+	d, err := parseTOML([]byte("a = { b = 1 }\nc = 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, advice := range map[string]bool{"a": true, "c": false} {
+		err := d.(*tomlDoc).refusal([]string{path, "x"})
+		if !errors.Is(err, ErrNotEditable) || !errors.Is(err, ErrUnparsable) || strings.Contains(err.Error(), "inline") != advice {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+}
+
+func TestCodexPreviewHidesProviderSecrets(t *testing.T) {
+	e := newEnv(t)
+	e.write(codexPath, `[model_providers.d-router]
+name = "Mine"
+base_url = "https://own.example"
+query_params = { sig = "hidden1" }
+auth = { command = "hidden2", args = ["hidden3"] }
+[model_providers.d-router.aws]
+profile = "hidden4"
+[model_providers.d-router.gateway_oauth]
+issuer.x = "hidden5"
+`)
+	changes, err := e.m.Preview("codex", endpoint)
+	e.ok(err)
+	n := 0
+	for _, c := range changes {
+		if strings.Contains(c.Before, "****") {
+			n++
+		}
+		if strings.Contains(c.Before, "hidden") {
+			t.Errorf("shown: %+v", c)
+		}
+	}
+	if n != 4 {
+		t.Errorf("%d masked values in %v", n, changes)
+	}
 }
