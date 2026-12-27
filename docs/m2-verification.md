@@ -2,6 +2,16 @@
 
 Hướng dẫn này dành cho người thử trên máy Mac. Bản thử chưa có chữ ký của Apple.
 
+## Đã kiểm tra tự động trên macOS
+
+Mỗi lần có thay đổi, CI đóng gói `.dmg` rồi chạy `desktop/build/smoke.sh` với một nhà cung cấp giả. Lần đầu đạt là ở commit `e03b1fa`:
+
+- App chạy được sau khi chép vào Applications, có đủ bản arm64 và x86_64, server trả lời sau 0,7 giây.
+- Cửa sổ hiện; yêu cầu không có key bị từ chối; yêu cầu có key được trả lời.
+- Mở lần hai không tạo thêm tiến trình; thoát sạch khi không có công cụ kết nối.
+- Còn công cụ kết nối thì có hộp thoại, app vẫn phục vụ trong lúc hỏi; nhận tín hiệu dừng thì thoát không hỏi.
+- Không có key trong log.
+
 ## Chuẩn bị
 
 1. Tải `D-Router-macos` ở cuối trang của lần chạy `desktop` mới nhất trong mục Actions trên GitHub (cần đăng nhập), rồi giải nén để lấy file `.dmg`.

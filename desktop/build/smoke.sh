@@ -18,7 +18,12 @@ stopped() { [ "$(processes)" = 0 ]; }
 # The menu bar icon has a layer of its own, windows and dialogs have not.
 windows() { "$temp/windows" | awk '$1 < 20 && $2 > 200' | wc -l | tr -d ' '; }
 shown() { [ "$(windows)" -ge "$1" ]; }
-picture() { screencapture -x "$out/$1.png"; }
+# A picture goes into the log as well, for those who cannot download the artifact.
+picture() {
+	screencapture -x "$out/$1.png"
+	sips -Z 1400 -s format jpeg -s formatOptions 50 "$out/$1.png" --out "$temp/$1.jpg" > /dev/null
+	echo "PICTURE $1 $(base64 < "$temp/$1.jpg" | tr -d '\n')"
+}
 launch() { open --stdout "$out/app.log" --stderr "$out/app.log" "$app"; }
 quit() { osascript -e 'with timeout of 5 seconds' -e 'tell application "D-Router" to quit' -e 'end timeout' 2>&1; }
 
