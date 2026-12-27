@@ -27,7 +27,6 @@ export const vi = {
   "phase.port_busy": "Một chương trình khác đang dùng cổng {port}",
   "phase.port_busy.do": "Công cụ chưa gọi được D-Router. Hãy tắt chương trình đó rồi thử lại.",
 
-  "welcome.title": "Bắt đầu với D-Router",
   "welcome.step": "Bước {n}/3",
   "welcome.provider": "Chọn nhà cung cấp",
   "welcome.provider.do": "D-Router gọi model bằng API key của bạn. Key được giữ trong Keychain của máy này.",

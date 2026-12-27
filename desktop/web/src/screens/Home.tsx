@@ -20,29 +20,29 @@ export function Home({ client, view, go }: { client: Client; view: View; go: (sc
   return (
     <section className="screen">
       <header className="status">
-        <h1><span className={`lamp ${paused ? "warn" : view.phase === "running" ? "go" : "stop"}`} aria-hidden="true" />{t(paused || view.phase === "running" ? `phase.${view.phase}` as "phase.running" : "phase.stopped")}</h1>
+        <h1 className="ds-page-title"><span className={`lamp ${paused ? "warn" : view.phase === "running" ? "go" : "stop"}`} aria-hidden="true" />{t(paused || view.phase === "running" ? `phase.${view.phase}` as "phase.running" : "phase.stopped")}</h1>
         {(paused || view.phase === "running") && (
-          <Button kind={paused ? "main" : "plain"} busy={busy} onClick={() => run(() => client.setPaused(!paused))}>{t(paused ? "home.resume" : "home.pause")}</Button>
+          <Button kind={paused ? "primary" : "outline"} busy={busy} onClick={() => run(() => client.setPaused(!paused))}>{t(paused ? "home.resume" : "home.pause")}</Button>
         )}
       </header>
-      {paused && <p className="about">{t("phase.paused.do")}</p>}
+      {paused && <p className="ds-muted">{t("phase.paused.do")}</p>}
       <Trouble client={client} view={view} onEdit={() => setEditing(true)} go={go} />
       <ProblemNotice problem={problem} />
 
       <div className="routes">
         <section>
-          <h2>{t("model.main")} <button type="button" className="link" aria-label={`${t("model.edit")} ${t("model.main")}`} onClick={() => setEditing(true)}>{t("model.edit")}</button></h2>
-          {view.main.length > 0 ? <Route list={view.main} view={view} /> : <p className="empty">{t("model.none")}</p>}
+          <h2>{t("model.main")} <button type="button" className="ds-link" aria-label={`${t("model.edit")} ${t("model.main")}`} onClick={() => setEditing(true)}>{t("model.edit")}</button></h2>
+          {view.main.length > 0 ? <Route list={view.main} view={view} /> : <p className="ds-muted">{t("model.none")}</p>}
         </section>
         <section>
-          <h2>{t("model.fast")} <button type="button" className="link" aria-label={`${t("model.edit")} ${t("model.fast")}`} onClick={() => setEditing(true)}>{t("model.edit")}</button></h2>
-          {view.fast.length > 0 ? <Route list={view.fast} view={view} /> : <p className="empty">{t("model.fast.none")}</p>}
+          <h2>{t("model.fast")} <button type="button" className="ds-link" aria-label={`${t("model.edit")} ${t("model.fast")}`} onClick={() => setEditing(true)}>{t("model.edit")}</button></h2>
+          {view.fast.length > 0 ? <Route list={view.fast} view={view} /> : <p className="ds-muted">{t("model.fast.none")}</p>}
         </section>
       </div>
 
       <section>
         <h2>{t("nav.tools")}</h2>
-        {!shown.some((tool) => tool.connected) && <p className="empty">{t("home.noTools")}</p>}
+        {!shown.some((tool) => tool.connected) && <p className="ds-muted">{t("home.noTools")}</p>}
         <ul className="rows">
           {shown.map((tool) => (
             <li key={tool.id}>
@@ -74,28 +74,28 @@ function Trouble({ client, view, onEdit, go }: { client: Client; view: View; onE
   if (view.phase === "port_busy" || view.phase === "failed")
     return (
       <Notice tone="stop" title={t(`phase.${view.phase}`, { port: view.port })} detail={view.problem?.detail}
-        action={<Button busy={busy} onClick={() => run(() => client.retry())}>{t("common.retry")}</Button>}>
+        action={<Button small busy={busy} onClick={() => run(() => client.retry())}>{t("common.retry")}</Button>}>
         {t(`phase.${view.phase}.do`)}
       </Notice>
     );
   if (!view.inPlace) return <MoveNotice client={client} />;
   if (view.providers.length === 0)
-    return <Notice tone="stop" title={t("home.noModel")} action={<Button kind="main" onClick={() => go("providers")}>{t("home.addProvider")}</Button>}>{t("provider.none")}</Notice>;
+    return <Notice tone="stop" title={t("home.noModel")} action={<Button small kind={view.phase === "paused" ? "navy" : "primary"} onClick={() => go("providers")}>{t("home.addProvider")}</Button>}>{t("provider.none")}</Notice>;
   if (view.main.length === 0)
-    return <Notice tone="stop" title={t("home.noModel")} action={<Button kind="main" onClick={onEdit}>{t("home.noModel.button")}</Button>}>{t("home.noModel.do")}</Notice>;
+    return <Notice tone="stop" title={t("home.noModel")} action={<Button small kind={view.phase === "paused" ? "navy" : "primary"} onClick={onEdit}>{t("home.noModel.button")}</Button>}>{t("home.noModel.do")}</Notice>;
   if (!stations(view.main, view.providers).includes("answering"))
     return (
       <Notice tone="stop" title={t("home.allFailed")} detail={view.providers.flatMap((p) => (p.lastError ? [`${p.name}: ${p.lastError.reason} (${p.lastError.status})`] : [])).join("; ")}
-        action={<Button onClick={() => go("providers")}>{t("nav.providers")}</Button>}>
+        action={<Button small onClick={() => go("providers")}>{t("nav.providers")}</Button>}>
         {t("home.allFailed.do")}
       </Notice>
     );
   if (view.refusal) {
     const tool = view.tools.find((x) => x.id === view.refusal?.tool);
-    if (!tool) return <Notice tone="warn" title={t("home.refused.other")} action={<Button onClick={() => go("tools")}>{t("nav.tools")}</Button>}>{t("home.refused.other.do")}</Notice>;
+    if (!tool) return <Notice tone="warn" title={t("home.refused.other")} action={<Button small onClick={() => go("tools")}>{t("nav.tools")}</Button>}>{t("home.refused.other.do")}</Notice>;
     return (
       <Notice tone="warn" title={t("home.refused", { tool: tool.name })}
-        action={<Button busy={busy} onClick={() => run(() => client.setTool(tool.id, true))}>{t("home.reconnect")}</Button>}>
+        action={<Button small busy={busy} onClick={() => run(() => client.setTool(tool.id, true))}>{t("home.reconnect")}</Button>}>
         {t("home.refused.do")}
       </Notice>
     );
@@ -103,14 +103,14 @@ function Trouble({ client, view, onEdit, go }: { client: Client; view: View; onE
   const bad = view.providers.find((p) => p.state === "check_key");
   if (bad)
     return (
-      <Notice tone="warn" title={`${bad.name}: ${t("provider.state.check_key").toLocaleLowerCase()}`} action={<Button onClick={() => go("providers")}>{t("provider.changeKey")}</Button>}>
+      <Notice tone="warn" title={`${bad.name}: ${t("provider.state.check_key").toLocaleLowerCase()}`} action={<Button small onClick={() => go("providers")}>{t("provider.changeKey")}</Button>}>
         {t("problem.bad_key.do")}
       </Notice>
     );
   const wrong = view.tools.find((x) => x.wrongPort);
   if (wrong)
     return (
-      <Notice tone="warn" title={wrong.name} action={<Button busy={busy} onClick={() => run(() => client.setTool(wrong.id, true))}>{t("home.reconnect")}</Button>}>
+      <Notice tone="warn" title={wrong.name} action={<Button small busy={busy} onClick={() => run(() => client.setTool(wrong.id, true))}>{t("home.reconnect")}</Button>}>
         {t("tool.wrongPort")}
       </Notice>
     );

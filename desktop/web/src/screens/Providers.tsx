@@ -21,15 +21,15 @@ export function Providers({ client, view }: { client: Client; view: View }) {
   const name = view.providers.find((p) => p.id === added)?.name;
   return (
     <section className="screen">
-      <h1>{t("nav.providers")}</h1>
-      {view.providers.length === 0 && <p className="about">{t("provider.none")}</p>}
+      <h1 className="ds-page-title">{t("nav.providers")}</h1>
+      {view.providers.length === 0 && <p className="ds-muted">{t("provider.none")}</p>}
       <ul className="cards">
         {view.providers.map((p) => <Provider key={p.id} client={client} view={view} provider={p} />)}
       </ul>
       {added && name && <Backup key={added} client={client} view={view} provider={added} name={name} onDone={() => setAdded("")} />}
       {adding
-        ? <div className="panel"><h2>{t("home.addProvider")}</h2><KeyForm client={client} onSaved={(id) => { setAdding(false); setAdded(id); }} onCancel={view.providers.length > 0 ? () => setAdding(false) : undefined} /></div>
-        : !added && <div className="actions"><Button kind="main" onClick={() => setAdding(true)}>{t("home.addProvider")}</Button></div>}
+        ? <div className="ds-card"><h2>{t("home.addProvider")}</h2><KeyForm client={client} onSaved={(id) => { setAdding(false); setAdded(id); }} onCancel={view.providers.length > 0 ? () => setAdding(false) : undefined} /></div>
+        : !added && <div className="actions"><Button kind="primary" onClick={() => setAdding(true)}>{t("home.addProvider")}</Button></div>}
     </section>
   );
 }
@@ -43,20 +43,20 @@ function Backup({ client, view, provider, name, onDone }: { client: Client; view
   const model = chosen ?? list?.suggestedMain ?? "";
   if (view.main.some((m) => m.provider === provider)) return <Notice tone="go" title={t("key.saved", { name })} />;
   return (
-    <div className="panel">
+    <div className="ds-card">
       <Notice tone="go" title={t("key.saved", { name })} />
       {loading && <Loading />}
-      <ProblemNotice problem={problem} action={<Button onClick={again}>{t("common.retry")}</Button>} />
+      <ProblemNotice problem={problem} action={<Button small onClick={again}>{t("common.retry")}</Button>} />
       {list && <ModelSelect label={t("model.main")} models={list.models} value={model} onChange={setChosen} />}
-      {view.main.length > 0 && <p className="about">{t("model.addHint")}</p>}
+      {view.main.length > 0 && <p className="ds-muted">{t("model.addHint")}</p>}
       <ProblemNotice problem={notSaved} />
       <div className="actions">
-        <Button kind="main" busy={busy} disabled={!model} onClick={() => run(async () => {
+        <Button kind="primary" busy={busy} disabled={!model} onClick={() => run(async () => {
           const refs = (all: View["main"]) => all.map((m) => ({ provider: m.provider, model: m.model }));
           await client.setRoutes([...refs(view.main), { provider, model }], refs(view.fast));
           onDone();
         })}>{t("model.addMain")}</Button>
-        <Button kind="quiet" onClick={onDone}>{t("common.skip")}</Button>
+        <Button kind="text" onClick={onDone}>{t("common.skip")}</Button>
       </div>
     </div>
   );
@@ -78,13 +78,13 @@ function Provider({ client, view, provider: p }: { client: Client; view: View; p
   const bad = p.state === "check_key";
   const used = [...view.main, ...view.fast].filter((m) => m.provider === p.id).length;
   return (
-    <li className="panel">
+    <li className="ds-card">
       <div className="card-head">
         <h2>{p.name}</h2>
-        <span className={bad ? "chip stop" : "chip go"}>{t(bad ? "provider.state.check_key" : "provider.state.ok")}</span>
+        <span className={`ds-badge ds-badge-${bad ? "error" : "success"}`}>{t(bad ? "provider.state.check_key" : "provider.state.ok")}</span>
       </div>
-      {p.baseURL && <p className="about">{p.baseURL}</p>}
-      {hint && <p className="about">{t("provider.key", { hint })}</p>}
+      {p.baseURL && <p className="ds-muted">{p.baseURL}</p>}
+      {hint && <p className="ds-muted">{t("provider.key", { hint })}</p>}
       {p.lastError && (
         <div className="last-error">
           <p>{t("provider.lastError", { time: new Date(p.lastError.at).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" }), reason: reason(t, p.lastError) })}</p>
@@ -105,7 +105,7 @@ function Provider({ client, view, provider: p }: { client: Client; view: View; p
         <div className="actions">
           <Button onClick={() => setOpen("key")}>{t("provider.changeKey")}</Button>
           {(bad || p.lastError) && <Button busy={busy} onClick={() => run(() => client.retryProvider(p.id))}>{t("common.retry")}</Button>}
-          <Button kind="quiet" onClick={() => setOpen("remove")}>{t("provider.remove")}</Button>
+          <Button kind="text" onClick={() => setOpen("remove")}>{t("provider.remove")}</Button>
         </div>
       )}
     </li>

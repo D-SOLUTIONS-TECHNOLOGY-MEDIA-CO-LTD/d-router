@@ -5,7 +5,7 @@ import { Home } from "./screens/Home";
 import { Providers } from "./screens/Providers";
 import { Tools } from "./screens/Tools";
 import { Welcome } from "./screens/Welcome";
-import { Button, Details, useAction } from "./ui";
+import { Button, Details, Mark, useAction } from "./ui";
 
 export type Screen = "home" | "providers" | "tools";
 
@@ -79,8 +79,9 @@ function Window({ client, view }: { client: Client; view: View }) {
 function Bar({ client, view, children }: { client: Client; view: View; children?: React.ReactNode }) {
   const { t } = useLanguage();
   return (
-    <div className="bar">
-      {children ?? <strong>D-Router</strong>}
+    <div className="bar" data-ground="dark">
+      {children ? <Mark /> : <span className="ds-logo"><Mark /><span aria-hidden="true">Solutions</span></span>}
+      {children}
       <div className="languages" role="radiogroup" aria-label={t("common.language")}>
         {(["vi", "en"] as const).map((l) => (
           <label key={l}>
@@ -101,11 +102,11 @@ function Waiting({ client, view }: { client: Client; view: View }) {
   // The keychain has a text of its own, which says more than "failed".
   const keychain = phase === "failed" && view.problem?.code === "keychain";
   return (
-    <main className="waiting" role={waits ? "status" : "alert"}>
+    <main className="waiting" data-ground="dark" role={waits ? "status" : "alert"}>
       <span className={waits ? "signal busy" : "signal"} aria-hidden="true" />
-      <h1>{t(keychain ? "problem.keychain" : `phase.${phase}`)}</h1>
+      <h1 className="ds-page-title">{t(keychain ? "problem.keychain" : `phase.${phase}`)}</h1>
       <p>{t(keychain ? "problem.keychain.do" : `phase.${phase}.do`)}</p>
-      {!waits && <Button kind="main" busy={busy} onClick={() => run(() => client.retry())}>{t("common.retry")}</Button>}
+      {!waits && <Button kind="primary" busy={busy} onClick={() => run(() => client.retry())}>{t("common.retry")}</Button>}
       {!waits && view.problem && <Details text={view.problem.detail} />}
     </main>
   );

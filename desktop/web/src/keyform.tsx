@@ -48,35 +48,36 @@ export function KeyForm({ client, existing, onSaved, onCancel }: {
         </div>
       )}
       {preset === custom && (
-        <div className="field">
+        <div className="ds-field">
           <label htmlFor={`${id}-address`}>{t("key.address")}</label>
-          <input id={`${id}-address`} className="input" type="url" value={address} disabled={busy} spellCheck={false}
+          <input id={`${id}-address`} className="ds-input" type="url" value={address} disabled={busy} spellCheck={false}
             aria-describedby={`${id}-hint`} onChange={(e) => { setAddress(e.target.value); clear(); }} />
           <small id={`${id}-hint`}>{t("key.address.hint")}</small>
         </div>
       )}
       {preset && (
-        <div className="field">
+        <div className="ds-field">
           <div className="label-row">
             <label htmlFor={`${id}-key`}>{t(preset === custom ? "key.label.optional" : "key.label")}</label>
-            {preset !== custom && <button type="button" className="link" onClick={openPage}>{t("key.where")}</button>}
+            {preset !== custom && <button type="button" className="ds-link" onClick={openPage}>{t("key.where")}</button>}
           </div>
           <div className="secret">
-            <input id={`${id}-key`} className="input" type={shown ? "text" : "password"} value={key} disabled={busy}
+            <input id={`${id}-key`} className="ds-input" type={shown ? "text" : "password"} value={key} disabled={busy}
+              aria-invalid={problem?.code === "bad_key" || undefined} aria-describedby={problem ? `${id}-problem` : undefined}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               onChange={(e) => { setKey(e.target.value); clear(); }} />
-            <button type="button" className="link" aria-pressed={shown} onClick={() => setShown(!shown)}>{t(shown ? "key.hide" : "key.show")}</button>
+            <button type="button" className="ds-link" aria-pressed={shown} onClick={() => setShown(!shown)}>{t(shown ? "key.hide" : "key.show")}</button>
           </div>
         </div>
       )}
-      <ProblemNotice problem={problem} action={
+      <div id={`${id}-problem`}><ProblemNotice problem={problem} action={
         problem?.code === "bad_key"
-          ? <Button onClick={openPage}>{t("key.where")}</Button>
-          : <Button onClick={() => void save()}>{t("common.retry")}</Button>
-      } />
+          ? <Button small onClick={openPage}>{t("key.where")}</Button>
+          : <Button small onClick={() => void save()}>{t("common.retry")}</Button>
+      } /></div>
       {preset && (
         <div className="actions">
-          <Button kind="main" type="submit" busy={busy} disabled={!ready}>{t(busy ? "key.checking" : "key.check")}</Button>
+          <Button kind={existing ? "navy" : "primary"} type="submit" busy={busy} busyText={t("key.checking")} disabled={!ready}>{t("key.check")}</Button>
           {onCancel && <Button onClick={onCancel}>{t("common.cancel")}</Button>}
         </div>
       )}

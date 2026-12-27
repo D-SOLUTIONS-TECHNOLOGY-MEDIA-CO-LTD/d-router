@@ -77,15 +77,15 @@ export function ModelSelect({ label, models, value, onChange, empty }: {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = models.filter((m) => m === value || words.every((w) => m.toLowerCase().includes(w)));
   return (
-    <div className="field">
+    <div className="ds-field">
       <label htmlFor={id}>{label}</label>
       {long && (
         <input
-          type="search" className="input" placeholder={t("model.search")} aria-label={`${t("model.search")}: ${label}`}
+          type="search" className="ds-input" placeholder={t("model.search")} aria-label={`${t("model.search")}: ${label}`}
           value={search} onChange={(e) => setSearch(e.target.value)} spellCheck={false} autoCorrect="off"
         />
       )}
-      <select id={id} className="input" size={long ? 6 : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} className="ds-input" size={long ? 6 : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
         {(empty !== undefined || !value) && <option value="">{empty ?? t("model.none")}</option>}
         {shown.map((m) => <option key={m}>{m}</option>)}
       </select>
@@ -102,12 +102,12 @@ export function ModelsEditor({ client, view, onDone }: { client: Client; view: V
   const { busy, problem, run } = useAction();
   return (
     <section className="screen">
-      <h1>{t("model.editTitle")}</h1>
+      <h1 className="ds-page-title">{t("model.editTitle")}</h1>
       <ListEditor client={client} view={view} label={t("model.main")} about={t("model.main.about")} none={t("model.none")} list={main} onChange={setMain} pick="suggestedMain" />
       <ListEditor client={client} view={view} label={t("model.fast")} about={t("model.fast.about")} none={t("model.fast.none")} list={fast} onChange={setFast} pick="suggestedFast" />
       <ProblemNotice problem={problem} />
       <div className="actions">
-        <Button kind="main" busy={busy} onClick={() => run(async () => { await client.setRoutes(main, fast); onDone(); })}>{t("common.save")}</Button>
+        <Button kind="primary" busy={busy} onClick={() => run(async () => { await client.setRoutes(main, fast); onDone(); })}>{t("common.save")}</Button>
         <Button onClick={onDone}>{t("common.cancel")}</Button>
       </div>
     </section>
@@ -128,10 +128,10 @@ function ListEditor({ client, view, label, about, none, list, onChange, pick }: 
     onChange(next);
   };
   return (
-    <fieldset className="panel">
+    <fieldset className="ds-card">
       <legend>{label}</legend>
-      <p className="about">{about}</p>
-      {list.length === 0 && <p className="empty">{none}</p>}
+      <p className="ds-muted">{about}</p>
+      {list.length === 0 && <p className="ds-muted">{none}</p>}
       <ol className="order">
         {list.map((m, i) => (
           <li key={`${m.provider}/${m.model}`}>
@@ -167,17 +167,17 @@ function AddModel({ client, view, pick, taken, onAdd, onCancel }: {
   const model = chosen ?? suggested;
   return (
     <div className="add">
-      <div className="field">
+      <div className="ds-field">
         <label htmlFor={id}>{t("nav.providers")}</label>
-        <select id={id} className="input" value={provider} onChange={(e) => { setProvider(e.target.value); setChosen(null); }}>
+        <select id={id} className="ds-input" value={provider} onChange={(e) => { setProvider(e.target.value); setChosen(null); }}>
           {view.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </div>
       {loading && <Loading />}
-      <ProblemNotice problem={problem} action={<Button onClick={again}>{t("common.retry")}</Button>} />
+      <ProblemNotice problem={problem} action={<Button small onClick={again}>{t("common.retry")}</Button>} />
       {list && <ModelSelect label="Model" models={free} value={model} onChange={setChosen} />}
       <div className="actions">
-        <Button kind="main" disabled={!model} onClick={() => onAdd({ provider, model })}>{t("model.add")}</Button>
+        <Button kind="navy" disabled={!model} onClick={() => onAdd({ provider, model })}>{t("model.add")}</Button>
         <Button onClick={onCancel}>{t("common.cancel")}</Button>
       </div>
     </div>
@@ -189,5 +189,5 @@ export function Loading() {
   return <p className="loading" role="status"><span className="spinner" aria-hidden="true" />{t("model.loading")}</p>;
 }
 
-const Arrow = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4" /></svg>;
-const Cross = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
+const Arrow = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7M12 19V5" /></svg>;
+const Cross = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>;

@@ -80,7 +80,7 @@ export function MoveNotice({ client }: { client: Client }) {
   const { busy, problem, run } = useAction();
   if (problem) return <ProblemNotice problem={problem} />;
   return (
-    <Notice tone="warn" title={t("home.move")} action={<Button busy={busy} onClick={() => run(() => client.moveToApplications())}>{t("home.move.button")}</Button>}>
+    <Notice tone="warn" title={t("home.move")} action={<Button small busy={busy} onClick={() => run(() => client.moveToApplications())}>{t("home.move.button")}</Button>}>
       {t("home.move.do")}
     </Notice>
   );

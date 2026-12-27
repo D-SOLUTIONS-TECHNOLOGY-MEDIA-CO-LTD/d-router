@@ -24,16 +24,30 @@ export function useAction() {
   return { busy, problem, run, clear: useCallback(() => setProblem(null), []) };
 }
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { kind?: "main" | "plain" | "quiet" | "danger"; busy?: boolean };
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  /** primary is the yellow one: at most one on a screen. */
+  kind?: "primary" | "navy" | "outline" | "text" | "danger";
+  small?: boolean;
+  busy?: boolean;
+  /** busyText replaces the text while busy; the button keeps its width. */
+  busyText?: string;
+};
 
-export function Button({ kind = "plain", busy, disabled, children, ...rest }: ButtonProps) {
+export function Button({ kind = "outline", small, busy, busyText, disabled, children, ...rest }: ButtonProps) {
   return (
-    <button type="button" className={`button ${kind}`} disabled={disabled || busy} aria-busy={busy || undefined} {...rest}>
-      {busy && <span className="spinner" aria-hidden="true" />}
-      {children}
+    <button type="button" className={`ds-btn ds-btn-${kind}${small ? " ds-btn-sm" : ""}`} disabled={disabled || busy} aria-busy={busy || undefined} {...rest}>
+      {busyText
+        ? <span className="swap">
+            <span aria-hidden={busy || undefined}>{children}</span>
+            <span aria-hidden={!busy || undefined}><span className={busy ? "spinner" : undefined} />{busyText}</span>
+          </span>
+        : children}
     </button>
   );
 }
+
+/** Mark is the logo for narrow places. */
+export const Mark = () => <span className="ds-logo-mark" role="img" aria-label="D-Solutions">D</span>;
 
 export function Details({ text }: { text: string }) {
   const { t } = useLanguage();

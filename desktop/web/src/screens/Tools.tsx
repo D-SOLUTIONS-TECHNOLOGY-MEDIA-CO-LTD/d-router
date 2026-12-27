@@ -8,8 +8,8 @@ export function Tools({ client, view, open }: { client: Client; view: View; open
   const { t } = useLanguage();
   return (
     <section className="screen">
-      <h1>{t("nav.tools")}</h1>
-      <p className="about">{t("tool.about")}</p>
+      <h1 className="ds-page-title">{t("nav.tools")}</h1>
+      <p className="ds-muted">{t("tool.about")}</p>
       {!view.inPlace && <MoveNotice client={client} />}
       <ul className="cards">
         {view.tools.map((tool) => <Tool key={tool.id} client={client} view={view} tool={tool} startOpen={tool.id === open} />)}
@@ -31,21 +31,21 @@ function Tool({ client, view, tool, startOpen }: { client: Client; view: View; t
   });
   const repair = tool.wrongPort || (tool.connected && tool.changed);
   return (
-    <li className="panel">
+    <li className="ds-card">
       <div className="card-head">
         <h2>{tool.name}</h2>
         <Mode tool={tool} busy={busy || (!view.inPlace && !tool.connected)} onChange={(on) => { if (on) { setDone(""); setAsking(true); } else void set(false); }} />
       </div>
-      {!tool.installed && <p className="about">{t("tool.missing")}</p>}
+      {!tool.installed && <p className="ds-muted">{t("tool.missing")}</p>}
       {repair && (
-        <Notice tone="warn" title={t(tool.wrongPort ? "tool.wrongPort" : "tool.changed")} action={<Button busy={busy} onClick={() => set(true)}>{t("home.reconnect")}</Button>} />
+        <Notice tone="warn" title={t(tool.wrongPort ? "tool.wrongPort" : "tool.changed")} action={<Button small busy={busy} onClick={() => set(true)}>{t("home.reconnect")}</Button>} />
       )}
       {asking && !tool.connected && (
         <div className="ask">
           <Changes client={client} tool={tool} />
           <Consequences view={view} tools={[tool.id]} />
           <div className="actions">
-            <Button kind="main" busy={busy} onClick={() => set(true)}>{t("tool.connect", { tool: tool.name })}</Button>
+            <Button kind="navy" busy={busy} onClick={() => set(true)}>{t("tool.connect", { tool: tool.name })}</Button>
             <Button onClick={() => setAsking(false)}>{t("common.cancel")}</Button>
           </div>
         </div>

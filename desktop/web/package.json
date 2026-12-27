@@ -10,7 +10,8 @@
     "preview": "vite build -c vite.preview.config.ts"
   },
   "dependencies": {
-    "@fontsource/be-vietnam-pro": "6.0.1",
+    "@fontsource/ibm-plex-mono": "6.0.1",
+    "@fontsource/ibm-plex-sans": "6.0.1",
     "@wailsio/runtime": "3.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

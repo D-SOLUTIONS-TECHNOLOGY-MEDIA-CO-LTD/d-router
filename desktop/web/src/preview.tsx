@@ -32,13 +32,13 @@ function Preview() {
   return (
     <>
       {!fixed && (
-        <div style={{ padding: "10px 24px", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", background: "#13231e", color: "#e4ede9" }}>
+        <div className="preview" data-ground="yellow-soft">
           <label htmlFor="scenario">Bản xem trước, dữ liệu mẫu. Tình huống:</label>
-          <select id="scenario" className="input" style={{ width: "auto", color: "#13231e", background: "#fff" }} value={scenario}
+          <select id="scenario" className="ds-input" value={scenario}
             onChange={(e) => setScenario(e.target.value as Scenario)}>
             {scenarios.map((s) => <option key={s} value={s}>{names[s]}</option>)}
           </select>
-          <button type="button" className="link" style={{ color: "#4fca9d" }} onClick={() => setRound((n) => n + 1)}>Làm lại từ đầu</button>
+          <button type="button" className="ds-link" onClick={() => setRound((n) => n + 1)}>Làm lại từ đầu</button>
         </div>
       )}
       <App key={`${scenario}-${round}`} client={client} />

@@ -29,7 +29,6 @@ export const en: Record<keyof typeof vi, string> = {
   "phase.port_busy": "Another program is using port {port}",
   "phase.port_busy.do": "Tools cannot reach D-Router. Quit that program and try again.",
 
-  "welcome.title": "Get started with D-Router",
   "welcome.step": "Step {n} of 3",
   "welcome.provider": "Choose a provider",
   "welcome.provider.do": "D-Router calls models with your own API key. The key stays in the Keychain of this Mac.",

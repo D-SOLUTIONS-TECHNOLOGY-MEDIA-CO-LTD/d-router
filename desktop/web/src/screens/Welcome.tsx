@@ -32,8 +32,8 @@ function Heading({ step }: { step: Step }) {
   const ref = useFocusOnMount<HTMLHeadingElement>();
   return (
     <>
-      <h1 ref={ref} tabIndex={-1}>{t(titles[step])}</h1>
-      <p className="about">{t(`${titles[step]}.do` as Key)}</p>
+      <h1 className="ds-page-title" ref={ref} tabIndex={-1}>{t(titles[step])}</h1>
+      <p className="ds-muted">{t(`${titles[step]}.do` as Key)}</p>
     </>
   );
 }
@@ -45,7 +45,7 @@ function Provider({ client, view, onNext }: { client: Client; view: View; onNext
   if (!saved || again) return <KeyForm client={client} onSaved={(id) => { setSaved(id); setAgain(false); }} onCancel={again ? () => setAgain(false) : undefined} />;
   return (
     <>
-      <Notice tone="go" title={t("key.saved", { name: providerName(view, saved) })} action={<Button onClick={() => setAgain(true)}>{t("model.change")}</Button>} />
+      <Notice tone="go" title={t("key.saved", { name: providerName(view, saved) })} action={<Button small onClick={() => setAgain(true)}>{t("model.change")}</Button>} />
       <FirstModels key={saved} client={client} provider={saved} onNext={onNext} />
     </>
   );
@@ -58,7 +58,7 @@ function FirstModels({ client, provider, onNext }: { client: Client; provider: s
   const [fast, setFast] = useState<string | null>(null);
   const { busy, problem: notSaved, run } = useAction();
   if (loading) return <Loading />;
-  if (!list) return <ProblemNotice problem={problem} action={<Button onClick={again}>{t("common.retry")}</Button>} />;
+  if (!list) return <ProblemNotice problem={problem} action={<Button small onClick={again}>{t("common.retry")}</Button>} />;
   const chosen = { main: main ?? list.suggestedMain, fast: fast ?? list.suggestedFast };
   const refs = (model: string): ModelRef[] => (model ? [{ provider, model }] : []);
   return (
@@ -69,7 +69,7 @@ function FirstModels({ client, provider, onNext }: { client: Client; provider: s
       </div>
       <ProblemNotice problem={notSaved} />
       <div className="actions">
-        <Button kind="main" busy={busy} disabled={!chosen.main}
+        <Button kind="primary" busy={busy} disabled={!chosen.main}
           onClick={() => run(async () => { await client.setRoutes(refs(chosen.main), refs(chosen.fast)); onNext(); })}>
           {t("common.next")}
         </Button>
@@ -111,12 +111,12 @@ function Tools({ client, view, onNext }: { client: Client; view: View; onNext: (
       <div className="actions">
         {open.length > 0 || connected.length === 0
           ? <>
-              <Button kind="main" busy={busy} disabled={open.length === 0} onClick={connect}>
+              <Button kind="primary" busy={busy} disabled={open.length === 0} onClick={connect}>
                 {open.length > 0 ? t("welcome.connect", { n: open.length }) : t("welcome.connect.none")}
               </Button>
-              <Button kind="quiet" onClick={onNext}>{t(connected.length > 0 ? "common.next" : "common.skip")}</Button>
+              <Button kind="text" onClick={onNext}>{t(connected.length > 0 ? "common.next" : "common.skip")}</Button>
             </>
-          : <Button kind="main" onClick={onNext}>{t("common.next")}</Button>}
+          : <Button kind="primary" onClick={onNext}>{t("common.next")}</Button>}
       </div>
     </>
   );
@@ -135,16 +135,16 @@ function Trial({ client, view, onBack }: { client: Client; view: View; onBack: (
           {result.switched ? t("try.switched") : providerName(view, result.provider)}
         </Notice>
       )}
-      <ProblemNotice problem={trial.problem} action={<Button onClick={onBack}>{t("common.back")}</Button>} />
+      <ProblemNotice problem={trial.problem} action={<Button small onClick={onBack}>{t("common.back")}</Button>} />
       <p>
-        <Button kind={result ? "plain" : "main"} busy={trial.busy} onClick={() => trial.run(async () => { setResult(null); setResult(await client.tryIt()); })}>
-          {t(trial.busy ? "welcome.try.busy" : "welcome.try.button")}
+        <Button kind={result ? "outline" : "primary"} busy={trial.busy} busyText={t("welcome.try.busy")} onClick={() => trial.run(async () => { setResult(null); setResult(await client.tryIt()); })}>
+          {t("welcome.try.button")}
         </Button>
       </p>
       {view.inPlace && <Autostart client={client} view={view} />}
       <ProblemNotice problem={finish.problem} />
       <div className="actions">
-        <Button kind={result ? "main" : "quiet"} busy={finish.busy} onClick={() => finish.run(() => client.finishWelcome())}>
+        <Button kind={result ? "primary" : "text"} busy={finish.busy} onClick={() => finish.run(() => client.finishWelcome())}>
           {t(result ? "welcome.finish" : "common.skip")}
         </Button>
       </div>

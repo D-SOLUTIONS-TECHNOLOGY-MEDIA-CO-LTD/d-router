@@ -22,5 +22,9 @@ Bản thiết kế yêu cầu xem lần mở đầu của OmniRoute trước khi
 ## Hướng thiết kế của D-Router
 
 - Danh sách model vẽ như một tuyến đường: trạm đang trả lời sáng, trạm dự phòng nối bằng nét đứt, trạm lỗi bị bỏ qua. Hình này diễn tả đúng cách engine hoạt động, nên không cần giải thích "tự chuyển khi lỗi".
-- Chữ dùng Be Vietnam Pro (giấy phép OFL 1.1), đóng gói sẵn trong app, không tải từ mạng.
-- Màu có nghĩa: xanh là đang chạy, vàng là cần để ý, đỏ là đang hỏng. Không dùng ba màu này để trang trí.
+- Nhận diện theo D-Solutions Brand Design Guide v2.0. `desktop/web/src/brand.css` là khối CSS mục 9 của bản đó, giữ nguyên văn để lần sau thay cả file; phần riêng của app nằm ở `style.css` và chỉ lấy màu qua biến.
+- Thanh trên cùng dùng nền tối, mục đang mở màu vàng. Màn hình làm việc dùng nền sáng. Màn chờ trước khi mở được dữ liệu dùng nền tối.
+- Mỗi màn hình có nhiều nhất một nút vàng, Playwright kiểm tra điều này. Nút chính trong thẻ dùng màu navy.
+- IBM Plex Sans và IBM Plex Mono (giấy phép OFL 1.1) đóng gói sẵn trong app, không tải từ Google Fonts.
+- Chỉ có giao diện sáng. Bản v2.0 ghi chế độ tối cho toàn ứng dụng chưa được chốt, nên app chưa đổi theo hệ thống.
+- Cửa sổ mở ở 880x640, nhỏ nhất 560x480. Cỡ chữ và nút của bộ nhận diện cần nhiều chỗ hơn 720x560 trong kế hoạch.

@@ -18,7 +18,7 @@ const flaws = (page: Page) => page.evaluate(() => {
   for (const e of document.querySelectorAll<HTMLElement>("body *")) {
     const text = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join("");
     const box = e.getBoundingClientRect();
-    if (!text || !box.width || e.closest("option, summary + *") || getComputedStyle(e).visibility === "hidden") continue;
+    if (!text || !box.width || e.closest("option, summary + *, .swap > [aria-hidden]") || getComputedStyle(e).visibility === "hidden") continue;
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline") found.push(`cut off: ${text}`);
     if (e.closest(":disabled")) continue;
     const layers: string[] = [];
@@ -27,19 +27,23 @@ const flaws = (page: Page) => page.evaluate(() => {
     const contrast = (a + 0.05) / (b + 0.05);
     if (contrast < 4.5) found.push(`contrast ${contrast.toFixed(2)}: ${text}`);
   }
+  const yellow = [...document.querySelectorAll(".ds-btn-primary")].filter((e) => !(e as HTMLButtonElement).disabled).length;
+  if (yellow > 1) found.push(`${yellow} yellow buttons`);
   return found;
 });
 
+// The window, its smallest size, and the narrowest page of the brand guide.
 const looks = [
-  { name: "vi-light", language: "vi", colorScheme: "light", width: 720, height: 560 },
-  { name: "vi-dark", language: "vi", colorScheme: "dark", width: 720, height: 560 },
-  { name: "en-light", language: "en", colorScheme: "light", width: 560, height: 480 },
-  { name: "en-dark", language: "en", colorScheme: "dark", width: 560, height: 480 },
+  { name: "vi", language: "vi", width: 880, height: 640 },
+  { name: "en", language: "en", width: 880, height: 640 },
+  { name: "vi-small", language: "vi", width: 560, height: 480 },
+  { name: "en-small", language: "en", width: 560, height: 480 },
+  { name: "vi-narrow", language: "vi", width: 320, height: 640 },
 ] as const;
 
 for (const look of looks) {
   test.describe(look.name, () => {
-    test.use({ colorScheme: look.colorScheme, viewport: { width: look.width, height: look.height }, deviceScaleFactor: 2 });
+    test.use({ contextOptions: { reducedMotion: "reduce" }, viewport: { width: look.width, height: look.height }, deviceScaleFactor: 2 });
     const open = (page: Page, scenario: string) => page.goto(`/preview.html?scenario=${scenario}&language=${look.language}&delay=0`);
     const check = async (page: Page, name: string) => {
       await page.evaluate(() => document.fonts.ready);
@@ -58,21 +62,21 @@ for (const look of looks) {
       await open(page, "first-open");
       await page.locator(".choice", { hasText: "OpenRouter" }).click();
       await page.locator(".secret input").fill("sai");
-      await page.locator("form .button.main").click();
+      await page.locator("form .ds-btn-primary").click();
       await page.locator(".notice.stop").waitFor();
       await check(page, "step-1-wrong-key");
       await page.locator(".secret input").fill("sk-or-0123456789");
-      await page.locator("form .button.main").click();
+      await page.locator("form .ds-btn-primary").click();
       await page.locator("select").first().waitFor();
       await check(page, "step-1-models");
-      await page.locator(".actions .main").click();
+      await page.locator(".actions .ds-btn-primary").click();
       await page.locator(".toollist input").first().check();
       await page.locator(".changes dt").first().waitFor();
       await check(page, "step-2");
-      await page.locator(".actions .main").click();
+      await page.locator(".actions .ds-btn-primary").click();
       await page.locator(".notice.go").waitFor();
-      await page.locator(".actions .main").click();
-      await page.locator(".button.main").click();
+      await page.locator(".actions .ds-btn-primary").click();
+      await page.locator(".ds-btn-primary").click();
       await page.locator(".notice.go").waitFor();
       await check(page, "step-3");
     });
@@ -87,8 +91,8 @@ for (const look of looks) {
       await page.locator(".changes dt").first().waitFor();
       await check(page, "tools");
       await page.locator("nav button").nth(0).click();
-      await page.locator(".routes .link").first().click();
-      await page.locator(".panel > .button").first().click();
+      await page.locator(".routes .ds-link").first().click();
+      await page.locator(".ds-card > .ds-btn").first().click();
       await page.locator(".add select").nth(1).waitFor();
       await check(page, "models");
     });
