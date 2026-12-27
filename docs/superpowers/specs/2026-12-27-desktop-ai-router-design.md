@@ -221,7 +221,7 @@ Lỗi hiển thị theo cấu trúc: chuyện gì xảy ra, cần làm gì, nút
 
 - macOS: `.dmg` universal (Apple Silicon và Intel), ký Developer ID, notarize. Cần tài khoản Apple Developer của chủ dự án.
 - Phiên bản macOS tối thiểu: 13, theo mức của Go 1.27 (xác định ở M0).
-- Cập nhật bằng updater của Wails 3, provider `endpoint`: manifest đã ký và file đặt ở GitHub Releases. Provider `github` không mang chữ ký nên không dùng. Cập nhật khi người dùng đồng ý.
+- Cập nhật bằng updater của Wails 3, provider `endpoint`: manifest và file cập nhật có chữ ký đặt ở GitHub Releases. Provider `github` không mang chữ ký nên không dùng. App tự so phiên bản của bản vừa tải trước khi khởi động lại, vì số phiên bản trong manifest không được ký. Cập nhật khi người dùng đồng ý.
 - Danh sách model gợi ý nằm trong App và cập nhật theo bản phát hành. Danh sách đầy đủ lấy trực tiếp từ nhà cung cấp.
 - Mã nguồn mở, license MIT (Đề xuất).
 - Tên và logo App không dùng tên 9router, Claude, OpenAI hoặc nhà cung cấp khác; chỉ nhắc tên dạng chữ để mô tả tương thích.

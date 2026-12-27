@@ -9,7 +9,8 @@ Ngày chạy: 2026-12-27. Máy: Linux x86-64, Go 1.27.5, Node 22.24.
 | Claude Code, Codex, OpenCode sửa một file qua D-Router, nhà cung cấp giả lập | Đạt trên Linux |
 | Mọi cặp 3 format công cụ và 3 loại nhà cung cấp, có và không stream | Đạt (test tự động) |
 | Claude Code, Codex, OpenCode sửa một file qua DeepSeek và OpenRouter thật | Đạt trên Linux |
-| Anthropic, OpenAI, Gemini gọi trực tiếp với key thật | **Chưa chạy** |
+| Anthropic gọi trực tiếp với key thật | Một câu hỏi không dùng tool đạt (xem dưới) |
+| OpenAI, Gemini gọi trực tiếp với key thật | **Chưa chạy** |
 | macOS | Test tự động đạt trên CI; một lần dùng thật với Claude Code đạt (xem dưới) |
 | Windows | **Chưa chạy**; mã chỉ được biên dịch và `go vet` |
 | Kho khóa thật của hệ điều hành | Keychain đạt trên một máy Mac. Credential Manager, Secret Service **chưa chạy**; các lần chạy trên Linux dùng `--secrets dev` |
