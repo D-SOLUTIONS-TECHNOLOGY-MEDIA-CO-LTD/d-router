@@ -117,7 +117,7 @@ Request streaming có giới hạn riêng cho từng giai đoạn: kết nối 3
 
 Mỗi nhà cung cấp khai báo một hoặc nhiều format gốc. Mặc định: Anthropic dùng Messages; OpenAI dùng Responses và Chat; Gemini, OpenRouter, DeepSeek, Tùy chỉnh dùng Chat (Gemini qua endpoint tương thích OpenAI). Ở M1 kiểm tra endpoint Messages gốc của OpenRouter; nếu tool call chạy đúng thì dùng để bớt một lượt dịch. Với DeepSeek giữ Chat, vì mã nguồn 9router ghi nhận endpoint Messages của họ từ chối tool do client định nghĩa.
 
-- Cùng format: chuyển thẳng, chỉ thay model và header xác thực, giữ nguyên các trường App không biết và các header thật do công cụ gửi (ví dụ `anthropic-beta`, `User-Agent`).
+- Cùng format: chuyển thẳng, chỉ thay model và header xác thực, giữ nguyên các trường App không biết và các header thật do công cụ gửi (ví dụ `anthropic-beta`, `User-Agent`); trừ header có tên giống thông tin đăng nhập hoặc phiên (chứa `auth`, `token`, `key`, `secret`, `cookie`, `session`, `password`, `credential`, `jwt`), kể cả `Idempotency-Key`.
 - Khác format: các cặp cần có là Messages sang Chat, Responses sang Chat, Chat sang Messages, Responses sang Messages (đi qua Chat). Messages gửi tới OpenAI cũng đi qua Chat. Model OpenAI chỉ hỗ trợ Responses thì v1 chỉ cho dùng với công cụ gọi Responses, và UI ghi rõ điều này.
 - Phải hỗ trợ: text, ảnh base64, system prompt, tool định nghĩa/gọi/kết quả, tool gọi song song, streaming, usage, stop reason.
 - Request gửi tới Anthropic mà công cụ không đặt `max_tokens` thì dùng 32000.
