@@ -2,7 +2,73 @@
 
 Ứng dụng định tuyến AI chạy trên máy của bạn: một địa chỉ duy nhất cho các công cụ code, dùng API key của chính bạn, tự chuyển sang model khác khi có lỗi.
 
-> **Trạng thái: đang phát triển.** Chưa có bản cài đặt. Engine được làm trước, app macOS làm sau.
+> **Trạng thái: đang phát triển.** Chưa có bản cài đặt. Hiện có bản chạy từ dòng lệnh (`drouter`), app macOS làm sau.
+
+## Chạy thử từ dòng lệnh
+
+Cần [Go](https://go.dev/dl/) 1.27 trở lên và một API key của nhà cung cấp. Các lệnh dưới đây dùng OpenAI và Codex; xem bảng bên dưới để thay bằng tên khác.
+
+**1. Tải và build**
+
+```sh
+git clone https://github.com/D-SOLUTIONS-TECHNOLOGY-MEDIA-CO-LTD/d-router.git
+cd d-router
+go build -o drouter ./cmd/drouter
+```
+
+**2. Thêm nhà cung cấp.** Lệnh sẽ hỏi API key và kiểm tra key trước khi lưu. Không gõ key vào dòng lệnh.
+
+```sh
+./drouter provider add openai
+```
+
+**3. Chọn model.** Lệnh đầu liệt kê tên, lệnh sau chọn. Thay `openai/TEN-MODEL` bằng một tên trong danh sách.
+
+```sh
+./drouter models openai
+./drouter route set main openai/TEN-MODEL
+```
+
+**4. Kết nối công cụ.** Lệnh in ra những gì sẽ thay đổi trong file cấu hình và giữ lại giá trị cũ.
+
+```sh
+./drouter tool connect codex
+```
+
+**5. Chạy D-Router** và để cửa sổ này mở. Khởi động lại công cụ nếu nó đang chạy, rồi dùng như bình thường.
+
+```sh
+./drouter serve
+```
+
+**Ngắt kết nối.** Nhấn Ctrl+C ở cửa sổ `serve`, rồi trả công cụ về cấu hình cũ:
+
+```sh
+./drouter tool disconnect codex
+```
+
+Nếu tắt `serve` mà không ngắt kết nối, công cụ sẽ báo lỗi cho đến khi bạn chạy lại `serve` hoặc ngắt kết nối.
+
+| | Tên dùng trong lệnh |
+|---|---|
+| Nhà cung cấp | `openai`, `anthropic`, `gemini`, `openrouter`, `deepseek` |
+| Nhà cung cấp khác | tên tự đặt, kèm địa chỉ: `./drouter provider add may-chu --base-url https://dia-chi/v1` |
+| Công cụ | `claude-code`, `codex`, `opencode` |
+
+### Cần biết
+
+- Khi đã kết nối, công cụ dùng API key và tính tiền theo mức sử dụng, không dùng gói thuê bao.
+- Tự chuyển khi lỗi: thêm nhiều model theo thứ tự, ví dụ `./drouter route set main openai/MODEL-A anthropic/MODEL-B`. Việc nhẹ chạy nền có danh sách riêng: `route set fast`.
+- Xem trước mà không đổi gì: `./drouter tool preview codex`. Xem tình trạng: `./drouter status`.
+- Khi `serve` đang chạy, chỉ các lệnh xem dùng được: `status`, `provider list`, `tool list`, `tool preview`. Các lệnh khác báo "already running"; hãy dừng `serve` trước.
+- Cổng mặc định là 20777. Nếu bị chiếm: `./drouter port 20888`. Các công cụ đang kết nối được ghi lại cổng mới.
+- Codex hiện cảnh báo "Model metadata for `main` not found". Đây là điều bình thường.
+- API key lưu trong kho khóa của hệ điều hành (Keychain trên macOS; Linux cần một dịch vụ Secret Service như GNOME Keyring). `--secrets dev` lưu key **không mã hóa** trong một file, chỉ dành cho phát triển; nếu dùng thì phải thêm vào mọi lệnh.
+- Trước khi xóa D-Router, hãy ngắt kết nối mọi công cụ.
+
+### Chưa kiểm chứng
+
+Đã thử trên Linux với nhà cung cấp giả lập: Claude Code, Codex và OpenCode sửa được file qua D-Router. **Chưa thử** với API key và nhà cung cấp thật, trên macOS và Windows, và với kho khóa thật của hệ điều hành. Chi tiết: [docs/m1-verification.md](docs/m1-verification.md).
 
 ## Dự kiến có trong bản đầu
 

@@ -29,7 +29,10 @@ var errInlineTable = fmt.Errorf("%w, write inline tables as [sections] first", E
 // What was deleted comes back as it was spelled, with some exceptions if the file was
 // changed meanwhile. Its line breaks follow the file as it is then, and a file with any
 // CRLF counts as CRLF. A section comes back as an inline table if the file cannot take
-// it as a section any more. A comment added behind one of our values goes away with it.
+// it as a section any more. The first subtable that was set aside may come back after
+// its parent table. A line that comes back and one that was added in its place may swap,
+// and single blank lines may differ. A comment added behind one of our values goes away
+// with it. The values are always right.
 type tomlDoc struct {
 	bom   bool
 	nl    string

@@ -31,10 +31,11 @@ const (
 	reasoningSize = 64 << 20
 )
 
-// Options is what Open needs. HTTP and Log may be nil.
+// Options is what Open needs. Tools, HTTP and Log may be nil.
 type Options struct {
 	DataDir string
 	Secrets secrets.Store
+	Tools   Tools        // without it no tool is connected or changed
 	HTTP    *http.Client // for calls to providers
 	Log     *slog.Logger // gets names, states and durations, never content or keys
 }
@@ -53,19 +54,22 @@ func defaultHooks() hooks {
 // Engine is safe for concurrent use.
 type Engine struct {
 	hooks
+	dirLock  *os.File
 	store    *store.Store
 	secrets  secrets.Store
 	client   *http.Client
 	log      *slog.Logger
 	router   *router.Router
+	tools    Tools
 	localKey string
 	paused   atomic.Bool
 
 	// Locks are taken in this order.
-	life   chan struct{} // holds a value while starting, stopping, changing the port
-	edit   sync.Mutex    // changing the settings or provider keys
-	mu     sync.Mutex    // the fields below, never held for long
-	closed bool
+	life    chan struct{} // holds a value while starting, stopping, changing the port
+	toolsMu sync.Mutex    // changing tools; the port stays the same meanwhile
+	edit    sync.Mutex    // changing the settings or provider keys
+	mu      sync.Mutex    // the fields below, never held for long
+	closed  bool
 	// settings is replaced as a whole.
 	settings config.Settings
 	version  int                // rises when the settings or moving change
@@ -77,7 +81,8 @@ type Engine struct {
 	pruner sync.WaitGroup
 }
 
-// Open loads the settings and the local key. The caller closes the engine.
+// Open loads the settings and the local key. The caller closes the engine. Until then
+// no other process can open one with the same data directory, the error is ErrInUse.
 func Open(o Options) (*Engine, error) { return open(o, defaultHooks()) }
 
 func open(o Options, h hooks) (_ *Engine, err error) {
@@ -93,6 +98,15 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 	if err := privateDir(o.DataDir); err != nil {
 		return nil, fmt.Errorf("data directory: %w", err)
 	}
+	dirLock, err := lockDir(o.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			dirLock.Close()
+		}
+	}()
 	db, err := store.Open(filepath.Join(o.DataDir, databaseName))
 	if err != nil {
 		return nil, err
@@ -115,7 +129,8 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 	}
 
 	e := &Engine{
-		hooks: h, store: db, secrets: o.Secrets, client: o.HTTP, log: o.Log, localKey: localKey,
+		hooks: h, dirLock: dirLock, store: db, secrets: o.Secrets, client: o.HTTP, log: o.Log,
+		tools: o.Tools, localKey: localKey,
 		life: make(chan struct{}, 1), moving: map[string]bool{},
 		settings: settings, draining: map[*instance]bool{}, quit: make(chan struct{}),
 	}
@@ -173,8 +188,8 @@ type Status struct {
 	Port            int
 	// Providers has the state of every provider, by ID, and of every model in use, by
 	// "provider/model".
-	Providers                  map[string]router.State
-	Requests, Tokens, Switched int
+	Providers map[string]router.State
+	Totals
 }
 
 // Status returns the current state.
@@ -183,18 +198,9 @@ func (e *Engine) Status() Status {
 	e.mu.Lock()
 	s.Running = e.current != nil
 	e.mu.Unlock()
-
-	now := time.Now()
-	usage, err := e.Usage(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()))
-	if err != nil {
+	var err error
+	if s.Totals, err = today(e.store); err != nil {
 		e.log.Error("usage cannot be read", "error", err)
-	}
-	for _, u := range usage {
-		s.Requests++
-		s.Tokens += u.InTokens + u.OutTokens
-		if u.Switched {
-			s.Switched++
-		}
 	}
 	return s
 }
@@ -216,5 +222,5 @@ func (e *Engine) Close() error {
 	stopped := e.stop(context.Background())
 	close(e.quit)
 	e.pruner.Wait()
-	return errors.Join(stopped, e.store.Close())
+	return errors.Join(stopped, e.store.Close(), e.dirLock.Close())
 }

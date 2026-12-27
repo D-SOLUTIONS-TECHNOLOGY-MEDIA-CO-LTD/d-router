@@ -252,16 +252,28 @@ func (e *Engine) stop(ctx context.Context) error {
 }
 
 // SetPort changes the port. A running server moves to it at once, while requests on
-// the old port may end. If the new port cannot be used, nothing changes.
-func (e *Engine) SetPort(port int) error {
+// the old port may end. If the new port cannot be used, nothing changes and there is
+// an error. Otherwise the connected tools get the new address; the results say for
+// which of them that failed.
+func (e *Engine) SetPort(port int) ([]ToolResult, error) {
 	_ = e.lock(context.Background())
 	defer e.unlock()
+	e.toolsMu.Lock()
+	defer e.toolsMu.Unlock()
+	if e.Settings().Port == port {
+		return nil, nil
+	}
+	if err := e.move(port); err != nil {
+		return nil, err
+	}
+	return e.moveTools(), nil
+}
+
+// move is SetPort without the tools. The caller holds life.
+func (e *Engine) move(port int) error {
 	e.edit.Lock()
 	defer e.edit.Unlock()
 	next := e.Settings()
-	if next.Port == port {
-		return nil
-	}
 	next.Port = port
 	if err := next.Validate(); err != nil {
 		return err

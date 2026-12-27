@@ -3,6 +3,7 @@ package provider
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,5 +160,17 @@ func TestAuthorize(t *testing.T) {
 	d.Authorize(h, "")
 	if len(h) != 0 {
 		t.Fatalf("headers %v", h)
+	}
+}
+
+func TestPresets(t *testing.T) {
+	got := Presets()
+	if !slices.IsSorted(got) || len(got) != len(catalog) {
+		t.Errorf("presets %v", got)
+	}
+	for _, id := range got {
+		if d, err := Resolve(config.Provider{ID: id, Preset: id}); err != nil || d.Name == "" || d.KeyURL == "" {
+			t.Errorf("%s: %+v %v", id, d, err)
+		}
 	}
 }

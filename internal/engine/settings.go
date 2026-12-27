@@ -261,6 +261,29 @@ func (e *Engine) saveProvider(p config.Provider, key storedKey) error {
 	return err
 }
 
+// Models returns the sorted names of the models that a configured provider offers.
+// The errors are those of provider.ListModels.
+func (e *Engine) Models(ctx context.Context, providerID string) ([]string, error) {
+	s, err := e.setupOf(providerID)
+	switch {
+	case err != nil:
+		return nil, err
+	case !s.found:
+		return nil, errors.New("this provider is not set up")
+	case s.moving:
+		return nil, router.ErrProviderChanged
+	case s.key.value == "" && s.provider.Preset != provider.PresetCustom:
+		return nil, fmt.Errorf("%w: there is none", provider.ErrBadKey)
+	}
+	def, err := provider.Resolve(s.provider)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, verifyLimit)
+	defer cancel()
+	return provider.ListModels(ctx, e.client, def, s.key.value)
+}
+
 // RemoveProvider removes a provider, its models from all lists, and its key. If the
 // key cannot be deleted, it can be called again.
 func (e *Engine) RemoveProvider(id string) error {

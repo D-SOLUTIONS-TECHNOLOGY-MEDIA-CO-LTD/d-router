@@ -147,6 +147,19 @@ func upstream(t *testing.T, h http.HandlerFunc) string {
 	return s.URL
 }
 
+// modelList answers with a list if the key is right.
+func modelList(list string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+providerKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, list)
+	}
+}
+
+func portOf(ln net.Listener) int { return ln.Addr().(*net.TCPAddr).Port }
+
 func answer(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, chatReply) }
 
 func (f *fixture) add(id, url string) {
@@ -223,6 +236,12 @@ func (f *fixture) stream() *http.Response {
 		f.t.Fatal(err)
 	}
 	return resp
+}
+
+// SetPort is for tests that have no tools.
+func (f *fixture) SetPort(port int) error {
+	_, err := f.Engine.SetPort(port)
+	return err
 }
 
 func (f *fixture) stop() {

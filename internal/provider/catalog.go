@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"drouter/internal/config"
@@ -74,6 +75,9 @@ var catalog = map[string]Definition{
 		ModelsURL: "https://api.deepseek.com/models",
 	}),
 }
+
+// Presets returns the sorted IDs of the catalog; PresetCustom is not one of them.
+func Presets() []string { return slices.Sorted(maps.Keys(catalog)) }
 
 func bearer(d Definition) Definition {
 	d.AuthHeader, d.AuthPrefix = "Authorization", "Bearer "
