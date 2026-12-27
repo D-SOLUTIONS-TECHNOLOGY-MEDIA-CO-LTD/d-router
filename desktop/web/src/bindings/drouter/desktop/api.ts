@@ -120,7 +120,8 @@ export function Try(): $CancellablePromise<$models.TrialView> {
 }
 
 /**
- * View returns everything the interface shows. It never waits for the keychain.
+ * View returns everything the interface shows. It does not read the keychain, but
+ * waits while SetTool does.
  */
 export function View(): $CancellablePromise<$models.View> {
     return $Call.ByID(1977435241);

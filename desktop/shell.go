@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"sync/atomic"
 )
@@ -23,7 +22,8 @@ type shell struct {
 	setTool   func(id string, connected bool) error
 	setPaused func(bool) error
 
-	leaving atomic.Bool // nothing is left to ask
+	known   atomic.Pointer[[]ToolView] // from the last View
+	leaving atomic.Bool                // nothing is left to ask
 	asking  atomic.Bool
 }
 
@@ -43,8 +43,18 @@ func quitChoice(connected []string, systemQuit bool) choice {
 	return askFirst
 }
 
-func (s *shell) connected() (all []ToolView) {
-	return slices.DeleteFunc(s.tools(), func(t ToolView) bool { return !t.Connected })
+// saw keeps what the main thread needs to know.
+func (s *shell) saw(v View) { s.known.Store(&v.Tools) }
+
+func (s *shell) connected() []ToolView { return onlyConnected(s.tools()) }
+
+func onlyConnected(tools []ToolView) (all []ToolView) {
+	for _, t := range tools {
+		if t.Connected {
+			all = append(all, t)
+		}
+	}
+	return all
 }
 
 func names(tools []ToolView) (all []string) {
@@ -54,9 +64,17 @@ func names(tools []ToolView) (all []string) {
 	return all
 }
 
-// shouldQuit runs on the main thread, so it must not wait for a dialog.
+// shouldQuit runs on the main thread, so it must not wait for a dialog, and not read the
+// files of the tools: that can wait for the keychain.
 func (s *shell) shouldQuit(systemQuit bool) bool {
-	if s.leaving.Load() || quitChoice(names(s.connected()), systemQuit) == quitNow {
+	if s.leaving.Load() {
+		return true
+	}
+	var known []string
+	if all := s.known.Load(); all != nil {
+		known = names(onlyConnected(*all))
+	}
+	if quitChoice(known, systemQuit) == quitNow {
 		return true
 	}
 	if s.asking.CompareAndSwap(false, true) {
@@ -77,6 +95,10 @@ func (s *shell) leave() {
 func (s *shell) askQuit() {
 	x := textsOf(s.language())
 	tools := s.connected()
+	if len(tools) == 0 { // since the last View
+		s.leave()
+		return
+	}
 	switch s.ask(x.quitTitle, fmt.Sprintf(x.quitText, strings.Join(names(tools), ", ")), x.quitDisconnect, x.quitAnyway, x.stay) {
 	case 0:
 		var failed, flawed []string
@@ -138,6 +160,9 @@ func menuOf(v View) []menuItem {
 	status := x.phases[v.Phase]
 	if v.Phase == PhaseRunning && len(v.Main) == 0 {
 		status = x.noModel
+	}
+	if v.Phase == PhaseFailed && v.Problem != nil && v.Problem.Code == "keychain" {
+		status = x.keychain
 	}
 	menu := []menuItem{{Label: status}, {}, {Label: x.open, Do: doOpen}}
 	switch v.Phase {

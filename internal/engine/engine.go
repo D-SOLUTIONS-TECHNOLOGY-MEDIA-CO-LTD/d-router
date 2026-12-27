@@ -46,13 +46,14 @@ type Options struct {
 
 // hooks are changed by tests only.
 type hooks struct {
-	listen     func(port int) (net.Listener, error)
-	stopLimit  time.Duration // for running requests when the server stops
-	pruneEvery time.Duration
+	listen      func(port int) (net.Listener, error)
+	stopLimit   time.Duration // for running requests when the server stops
+	refusalKept time.Duration // for LastRefusal
+	pruneEvery  time.Duration
 }
 
 func defaultHooks() hooks {
-	return hooks{listen: listen, stopLimit: 10 * time.Second, pruneEvery: 24 * time.Hour}
+	return hooks{listen: listen, stopLimit: 10 * time.Second, refusalKept: 10 * time.Minute, pruneEvery: 24 * time.Hour}
 }
 
 // Engine is safe for concurrent use.
@@ -82,6 +83,7 @@ type Engine struct {
 	draining map[*instance]bool // former ones that still have requests
 
 	lastRefusal *Refusal
+	refusalEnd  *time.Timer
 	lastErrors  map[string]ProviderError
 	refusalLog  map[string]time.Time // when a reason was logged
 
@@ -211,7 +213,8 @@ type Status struct {
 	// Providers has the state of every provider, by ID, and of every model in use, by
 	// "provider/model".
 	Providers map[string]router.State
-	// LastRefusal is the last request with a wrong key, until that tool has an answer.
+	// LastRefusal is the last request with a wrong key, until that tool has an answer or
+	// is connected again, for up to 10 minutes.
 	LastRefusal *Refusal
 	// LastErrors has the last failure by provider ID, until that provider answers.
 	LastErrors map[string]ProviderError

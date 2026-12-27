@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"drouter/internal/router"
 	"drouter/internal/secrets"
@@ -203,5 +204,39 @@ func TestToolsAndPreview(t *testing.T) {
 	}
 	if _, _, err := none.PreviewTool("codex"); err == nil {
 		t.Error("a preview without a manager")
+	}
+}
+
+func TestRefusalEnds(t *testing.T) {
+	f, _, _ := withTools(t, realPorts)
+	f.start()
+	refuse := func() {
+		t.Helper()
+		r := f.request(chatRequest)
+		r.Header.Set("x-api-key", "wrong")
+		r.Header.Set("User-Agent", "codex_exec/1.0")
+		f.send(r)
+		if f.Status().LastRefusal == nil {
+			t.Fatal("no refusal")
+		}
+	}
+	refuse()
+	if err := f.ConnectTool("codex"); err != nil { // it has the right key now
+		t.Fatal(err)
+	}
+	if got := f.Status().LastRefusal; got != nil {
+		t.Errorf("after connecting: %+v", got)
+	}
+	f.refusalKept = 50 * time.Millisecond
+	refuse()
+	for {
+		select {
+		case <-f.Changes():
+			if f.Status().LastRefusal == nil {
+				return
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("it stays, or nobody is told")
+		}
 	}
 }

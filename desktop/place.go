@@ -36,9 +36,8 @@ var copyBundle = func(from, to string) error {
 	if out, err := exec.Command("/usr/bin/ditto", from, to).CombinedOutput(); err != nil {
 		return fmt.Errorf("ditto: %w: %s", err, out)
 	}
-	if out, err := exec.Command("/usr/bin/xattr", "-dr", "com.apple.quarantine", to).CombinedOutput(); err != nil {
-		return fmt.Errorf("xattr: %w: %s", err, out)
-	}
+	// Without this the app still works, but macOS asks once more.
+	_ = exec.Command("/usr/bin/xattr", "-dr", "com.apple.quarantine", to).Run()
 	return nil
 }
 

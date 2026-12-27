@@ -164,3 +164,28 @@ func TestMenuActions(t *testing.T) {
 		t.Errorf("%q", d.asked)
 	}
 }
+
+// The main thread must not wait for a tool that the keychain holds up.
+func TestQuittingDoesNotReadTheTools(t *testing.T) {
+	s, d, _ := newShell(2)
+	s.tools = func() []ToolView { t.Error("the tools were read"); return nil }
+	s.saw(View{Tools: []ToolView{{ID: "codex", Name: "Codex", Connected: true}}})
+	if !s.shouldQuit(true) {
+		t.Error("a logout is held up")
+	}
+	s.tools = func() []ToolView { return nil }
+	if s.shouldQuit(false) {
+		t.Error("no question")
+	}
+	eventually(t, "the end of the app: the tool is not connected any more", func() bool { return s.leaving.Load() })
+	if len(d.asked) != 0 {
+		t.Errorf("asked %q", d.asked)
+	}
+}
+
+func TestMenuNamesTheKeychain(t *testing.T) {
+	v := View{Phase: PhaseFailed, Language: "vi", Problem: &Problem{Code: "keychain"}}
+	if got := labels(menuOf(v))[0]; !strings.Contains(got, "Keychain") {
+		t.Errorf("%q", got)
+	}
+}

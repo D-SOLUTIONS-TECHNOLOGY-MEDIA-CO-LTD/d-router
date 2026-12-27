@@ -113,8 +113,12 @@ func (s *session) again() {
 	}
 }
 
-// close ends running requests and closes the engine. It does not wait for a keychain
-// that has not answered yet.
+// quitLimit is for running requests when the app ends. The main thread waits for them,
+// and so does a logout.
+const quitLimit = time.Second
+
+// close cancels running requests after a moment and closes the engine. It does not wait
+// for a keychain that has not answered yet.
 func (s *session) close() {
 	s.cancel()
 	<-s.ended
@@ -125,7 +129,12 @@ func (s *session) run() {
 	if e == nil {
 		return
 	}
-	defer e.Close()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), quitLimit)
+		defer cancel()
+		_ = e.Stop(ctx)
+		e.Close()
+	}()
 	if s.opened != nil {
 		s.opened(e)
 	}

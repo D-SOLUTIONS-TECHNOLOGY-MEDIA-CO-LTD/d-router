@@ -2,7 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -10,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"drouter/internal/config"
 	"drouter/internal/engine"
 	"drouter/internal/secrets"
 	"drouter/internal/store"
@@ -183,5 +188,45 @@ func TestChangesAreLimited(t *testing.T) {
 	time.Sleep(2 * changePause)
 	if got := n.Load(); got != 0 {
 		t.Errorf("%d calls without a change", got)
+	}
+}
+
+func TestCloseDoesNotWaitForAnAnswer(t *testing.T) {
+	asked := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			io.WriteString(w, `{"data":[{"id":"a"}]}`)
+			return
+		}
+		io.Copy(io.Discard, r.Body)
+		close(asked)
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	dir, port := dataDir(t)
+	a, _, _ := newAPI(t, dir)
+	if err := a.SaveProvider(t.Context(), ProviderInput{Preset: "custom", BaseURL: slow.URL, Key: testKey}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetRoutes([]config.ModelRef{{Provider: "custom", Model: "a"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _, e := a.session.state()
+	r, err := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", port), strings.NewReader(`{"model":"main","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+e.LocalKey())
+	r.Header.Set("Content-Type", "application/json")
+	go func() {
+		if resp, err := http.DefaultClient.Do(r); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-asked
+	begin := time.Now()
+	a.session.close()
+	if d := time.Since(begin); d > 3*time.Second {
+		t.Errorf("took %v", d)
 	}
 }

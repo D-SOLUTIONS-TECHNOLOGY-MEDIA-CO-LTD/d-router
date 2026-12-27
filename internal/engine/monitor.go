@@ -47,6 +47,10 @@ func (e *Engine) refused(tool, reason string, status int) {
 	e.mu.Lock()
 	if reason == wrongKey {
 		e.lastRefusal = &Refusal{now, tool, reason, status}
+		if e.refusalEnd != nil {
+			e.refusalEnd.Stop()
+		}
+		e.refusalEnd = time.AfterFunc(e.refusalKept, func() { e.forgive(func(r *Refusal) bool { return r.At.Equal(now) }) })
 	}
 	last, logged := e.refusalLog[reason]
 	write := !logged || now.Sub(last) >= refusalPause
@@ -57,6 +61,16 @@ func (e *Engine) refused(tool, reason string, status int) {
 	if write {
 		e.log.Warn("refused", "tool", tool, "reason", reason, "status", status)
 	}
+	e.changed()
+}
+
+// forgive drops the last refusal if it is one of those.
+func (e *Engine) forgive(which func(*Refusal) bool) {
+	e.mu.Lock()
+	if e.lastRefusal != nil && which(e.lastRefusal) {
+		e.lastRefusal = nil
+	}
+	e.mu.Unlock()
 	e.changed()
 }
 

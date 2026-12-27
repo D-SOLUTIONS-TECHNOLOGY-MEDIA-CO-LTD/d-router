@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -54,12 +56,13 @@ func run() error {
 			Middleware:     withPolicy,
 			DisableLogging: true,
 		},
-		LogLevel:   slog.LevelWarn,
+		LogLevel:   slog.LevelWarn, // at Debug, Wails logs the API keys that the interface sends
 		Mac:        application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory},
 		ShouldQuit: func() bool { return sh.shouldQuit(quitBySystem()) },
 		OnShutdown: func() { api.session.close() }, // on macOS, Run does not return
 	}
 	if !inBrowser {
+		options.DisableDefaultSignalHandler = true     // it asks as if the user had quit
 		options.SingleInstance = desk.singleInstance() // ends a second process in New
 	}
 	app := application.New(options)
@@ -71,11 +74,18 @@ func run() error {
 	})
 	if !inBrowser {
 		desk.start()
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		go func() {
+			<-stop
+			sh.leave()
+		}()
 	}
 
 	var update func(force bool)
 	update = func(force bool) {
 		v := api.View()
+		sh.saw(v)
 		setServing(v.Phase == PhaseRunning)
 		desk.setMenu(menuOf(v), func(i menuItem) {
 			sh.do(i)

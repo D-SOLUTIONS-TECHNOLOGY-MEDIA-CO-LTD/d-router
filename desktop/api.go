@@ -135,7 +135,8 @@ type TrialView struct {
 	Switched bool   `json:"switched"`
 }
 
-// View returns everything the interface shows. It never waits for the keychain.
+// View returns everything the interface shows. It does not read the keychain, but
+// waits while SetTool does.
 func (a *API) View() View {
 	phase, err, e := a.session.state()
 	saved := a.prefs.get()

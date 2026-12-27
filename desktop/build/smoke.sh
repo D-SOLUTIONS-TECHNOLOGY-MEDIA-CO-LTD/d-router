@@ -26,6 +26,7 @@ swiftc -o "$temp/windows" build/windows.swift & (cd .. && go build -o "$temp/dro
 k=$temp/smoke.keychain-db
 security create-keychain -p x "$k"; security list-keychains -d user -s "$k"
 security default-keychain -d user -s "$k"; security unlock-keychain -p x "$k"
+security set-keychain-settings "$k" # do not lock it again
 python3 build/fake_provider.py 8099 & provider=$!
 wait_for 20 curl -s -o /dev/null http://127.0.0.1:8099/models
 printf fake-key | "$temp/drouter" provider add test --base-url http://127.0.0.1:8099 || failed=1
@@ -61,7 +62,9 @@ quit
 check "with a connected tool there is a question" "wait_for 10 shown 2"
 sleep 1; picture question
 check "the app still runs and serves" "! stopped && refuses"
-pkill -9 -f "^$app/Contents/MacOS/D-Router$"
+# The dialog is still open. A signal ends the app without an answer.
+pkill -TERM -f "^$app/Contents/MacOS/D-Router$"
+check "a signal ends the app" "wait_for 10 stopped"
 kill $provider
 
 echo "--- output of the app"; cat "$out/app.log"

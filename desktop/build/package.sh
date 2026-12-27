@@ -12,7 +12,7 @@ temp=$(mktemp -d)
 export CGO_ENABLED=1 GOOS=darwin MACOSX_DEPLOYMENT_TARGET=13.0
 export CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=-mmacosx-version-min=13.0
 for arch in arm64 amd64; do
-	GOARCH=$arch go build -tags production -trimpath -ldflags "-s -w" -o "$temp/$arch" .
+	GOARCH=$arch go build -tags production -trimpath -ldflags "-s -w -X drouter/internal/version.Version=$version" -o "$temp/$arch" .
 	# The tag "server" opens the interface to every program on the computer.
 	info=$(go version -m "$temp/$arch")
 	grep -q -- '-tags=production$' <<< "$info" || { echo "wrong build tags: $info" >&2; exit 1; }

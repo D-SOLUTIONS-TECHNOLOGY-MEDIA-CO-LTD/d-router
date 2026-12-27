@@ -3,9 +3,9 @@ name: desktop
 on:
   push:
     branches: [main]
-    paths: [desktop/**, internal/**, go.mod, go.sum, .github/workflows/desktop.yml]
+    paths: [desktop/**, internal/**, cmd/**, go.mod, go.sum, .github/workflows/desktop.yml]
   pull_request:
-    paths: [desktop/**, internal/**, go.mod, go.sum, .github/workflows/desktop.yml]
+    paths: [desktop/**, internal/**, cmd/**, go.mod, go.sum, .github/workflows/desktop.yml]
 
 concurrency:
   group: desktop-${{ github.ref }}

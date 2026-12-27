@@ -51,7 +51,11 @@ func (e *Engine) ConnectTool(id string) error {
 	e.toolsMu.Lock()
 	defer e.toolsMu.Unlock()
 	defer e.changed()
-	return e.tools.Connect(id, e.endpoint())
+	if err := e.tools.Connect(id, e.endpoint()); err != nil {
+		return err
+	}
+	e.forgive(func(r *Refusal) bool { return r.Tool == id }) // it has the right key now
+	return nil
 }
 
 // DisconnectTool puts the settings of a tool back. Its errors are those of
