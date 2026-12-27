@@ -22,7 +22,8 @@ import (
 // maxBody is the largest request, also after decompression.
 const maxBody = 64 << 20
 
-// Options is what the handler works with. OnDone, Paused and Log may be nil.
+// Options is what the handler works with. OnDone, OnRefused, Paused and Log
+// may be nil.
 type Options struct {
 	Router   *router.Router
 	LocalKey func() string // the key that the tools must send
@@ -30,8 +31,11 @@ type Options struct {
 	// OnDone is called once for every call that reached the router, also for a
 	// cancelled one. The reply is complete only when it returns, so it must not block.
 	OnDone func(tool string, o router.Outcome, d time.Duration)
-	Paused func() bool
-	Log    *slog.Logger // of panics
+	// OnRefused is called for a request that is answered without a handler. The reason
+	// is a short fixed phrase. It must not block.
+	OnRefused func(tool, reason string, status int)
+	Paused    func() bool
+	Log       *slog.Logger // of panics
 }
 
 // Handler returns the handler of the local endpoints.
@@ -74,23 +78,29 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		e.format = provider.Messages
 	}
 	defer h.recover(w, e.format)
+	refuse := func(reason string, status int, message string) {
+		if h.OnRefused != nil {
+			h.OnRefused(toolName(r.UserAgent()), reason, status)
+		}
+		w.fail(e.format, status, message)
+	}
 
 	_, hasOrigin := r.Header["Origin"]
 	switch {
 	case !isLocal(r.Host):
-		w.fail(e.format, http.StatusForbidden, "D-Router only answers requests to 127.0.0.1 or localhost")
+		refuse("wrong host", http.StatusForbidden, "D-Router only answers requests to 127.0.0.1 or localhost")
 	case hasOrigin:
-		w.fail(e.format, http.StatusForbidden, "D-Router does not answer requests from web pages")
+		refuse("web page", http.StatusForbidden, "D-Router does not answer requests from web pages")
 	case !known:
-		w.fail(e.format, http.StatusNotFound, "D-Router has no such endpoint")
+		refuse("unknown address", http.StatusNotFound, "D-Router has no such endpoint")
 	case r.Method != e.method:
 		w.Header().Set("Allow", e.method)
-		w.fail(e.format, http.StatusMethodNotAllowed, "this endpoint only accepts "+e.method)
+		refuse("wrong method", http.StatusMethodNotAllowed, "this endpoint only accepts "+e.method)
 	case !h.authenticated(r.Header):
-		w.fail(e.format, http.StatusUnauthorized, "the D-Router key is wrong or missing; connect this tool in D-Router again")
+		refuse("wrong key", http.StatusUnauthorized, "the D-Router key is wrong or missing; connect this tool in D-Router again")
 	case h.Paused != nil && h.Paused():
 		h.drain(r)
-		w.fail(e.format, http.StatusServiceUnavailable, "D-Router is paused")
+		refuse("paused", http.StatusServiceUnavailable, "D-Router is paused")
 	default:
 		e.serve(h, w, r, e.format)
 	}
@@ -231,7 +241,7 @@ func (w *reply) routerError(format provider.Format, err error) {
 func toolName(agent string) string {
 	agent = strings.ToLower(agent)
 	for _, tool := range []struct{ prefix, name string }{
-		{"claude-cli", "claude-code"}, {"codex", "codex"}, {"opencode", "opencode"},
+		{"claude-cli", "claude-code"}, {"codex", "codex"}, {"opencode", "opencode"}, {"d-router/", "d-router"},
 	} {
 		if strings.HasPrefix(agent, tool.prefix) {
 			return tool.name

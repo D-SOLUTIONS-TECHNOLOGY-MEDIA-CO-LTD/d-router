@@ -44,6 +44,7 @@ func (e *Engine) commit(change func(*config.Settings), settled ...string) error 
 	defer e.mu.Unlock()
 	e.settings = next
 	e.version++
+	e.changed()
 	for _, id := range settled {
 		delete(e.moving, id)
 	}
@@ -226,7 +227,7 @@ func (e *Engine) AddProvider(ctx context.Context, p config.Provider, key string)
 	if err := e.saveProvider(p, storedKey{key, true}); err != nil {
 		return err
 	}
-	e.router.Reset(p.ID)
+	e.forget(p.ID)
 	return nil
 }
 
@@ -305,6 +306,7 @@ func (e *Engine) RemoveProvider(id string) error {
 	} else if !key.found {
 		return fmt.Errorf("provider %q is not set up", id)
 	}
+	e.forget(id)
 	return e.setProviderKey(id, storedKey{})
 }
 

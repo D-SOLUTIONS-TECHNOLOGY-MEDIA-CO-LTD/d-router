@@ -10,6 +10,8 @@ import (
 // except in tests.
 type Tools interface {
 	Status() []toolconfig.ToolStatus
+	Preview(id string, e toolconfig.Endpoint) ([]toolconfig.Change, error)
+	Notes(id string) []toolconfig.Note
 	Connect(id string, e toolconfig.Endpoint) error
 	Disconnect(id string) error
 }
@@ -22,6 +24,24 @@ type ToolResult struct {
 	Err      error
 }
 
+// Tools returns the state of every tool that can be connected.
+func (e *Engine) Tools() []toolconfig.ToolStatus {
+	if e.tools == nil {
+		return nil
+	}
+	return e.tools.Status()
+}
+
+// PreviewTool returns what ConnectTool would change, with keys masked, and what the
+// user should know about the file of the tool.
+func (e *Engine) PreviewTool(id string) ([]toolconfig.Change, []toolconfig.Note, error) {
+	if e.tools == nil {
+		return nil, nil, errNoTools
+	}
+	changes, err := e.tools.Preview(id, e.endpoint())
+	return changes, e.tools.Notes(id), err
+}
+
 // ConnectTool points a tool to this engine. Its errors are those of
 // toolconfig.Manager.Connect.
 func (e *Engine) ConnectTool(id string) error {
@@ -30,6 +50,7 @@ func (e *Engine) ConnectTool(id string) error {
 	}
 	e.toolsMu.Lock()
 	defer e.toolsMu.Unlock()
+	defer e.changed()
 	return e.tools.Connect(id, e.endpoint())
 }
 
@@ -41,6 +62,7 @@ func (e *Engine) DisconnectTool(id string) error {
 	}
 	e.toolsMu.Lock()
 	defer e.toolsMu.Unlock()
+	defer e.changed()
 	return e.tools.Disconnect(id)
 }
 
@@ -54,6 +76,7 @@ func (e *Engine) moveTools() []ToolResult {
 	if e.tools == nil {
 		return nil
 	}
+	defer e.changed()
 	var all []ToolResult
 	for _, s := range e.tools.Status() {
 		if !s.Connected {
