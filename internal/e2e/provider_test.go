@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -167,11 +168,61 @@ func names(h http.Header) (all []string) {
 	return all
 }
 
+// fields are the top-level fields a provider may get besides the output limit. Real ones
+// refuse, or silently ignore, what they do not know.
+var fields = map[provider.Format][]string{
+	provider.Messages:  {"model", "system", "messages", "tools", "stream", "cache_control"},
+	provider.Chat:      {"model", "messages", "tools", "stream", "stream_options"},
+	provider.Responses: {"model", "instructions", "input", "tools", "stream", "store", "include"},
+}
+
+// limitField is the name of the output limit. OpenAI has a newer one for Chat.
+func limitField(name string, format provider.Format) string {
+	switch {
+	case format == provider.Responses:
+		return "max_output_tokens"
+	case format == provider.Chat && name == "openai":
+		return "max_completion_tokens"
+	}
+	return "max_tokens"
+}
+
+// wantTools are the definitions of the tools, complete, as each format writes them.
+func wantTools(format provider.Format) (all []any) {
+	for _, t := range toolDefs {
+		one := object{"name": t.name, "description": t.description}
+		switch format {
+		case provider.Messages:
+			one["input_schema"] = schema(t.params)
+		case provider.Chat:
+			one["parameters"] = schema(t.params)
+			one = object{"type": "function", "function": one}
+		case provider.Responses:
+			one["type"], one["strict"], one["parameters"] = "function", false, schema(t.params)
+		}
+		all = append(all, one)
+	}
+	return all
+}
+
 // read turns a request into entries. It fails the test if a field is not of the
-// format.
+// format, or if the tools or the output limit are not what the tool sent.
 func (u *upstream) read(name string, format provider.Format, body object) (all []entry) {
 	add := func(kind, id, tool, text string) { all = append(all, entry{kind, id, tool, text}) }
-	var tools []string
+	limit := limitField(name, format)
+	for field := range body {
+		if field != limit && !slices.Contains(fields[format], field) {
+			u.t.Errorf("%s: %s does not know the field %s", name, format, field)
+		}
+	}
+	if body[limit] != float64(maxTokens) {
+		u.t.Errorf("%s: %s is %v, want %d", name, limit, body[limit], maxTokens)
+	}
+	got, _ := json.Marshal(body["tools"])
+	want, _ := json.Marshal(wantTools(format))
+	if !sameJSON(string(got), string(want)) {
+		u.t.Errorf("%s: tools %s, want %s", name, got, want)
+	}
 	switch format {
 	case provider.Chat:
 		for _, m := range list(body["messages"]) {
@@ -195,9 +246,6 @@ func (u *upstream) read(name string, format provider.Format, body object) (all [
 				}
 			}
 		}
-		for _, t := range list(body["tools"]) {
-			tools = append(tools, str(at(t, "function", "name")))
-		}
 		if body["stream"] == true && at(body, "stream_options", "include_usage") != true {
 			u.t.Errorf("%s: no usage asked for", name)
 		}
@@ -215,9 +263,6 @@ func (u *upstream) read(name string, format provider.Format, body object) (all [
 			default:
 				u.t.Errorf("%s: item %v", name, at(item, "type"))
 			}
-		}
-		for _, t := range list(body["tools"]) {
-			tools = append(tools, str(at(t, "name")))
 		}
 	case provider.Messages:
 		add("system", "", "", content(body["system"]))
@@ -249,15 +294,6 @@ func (u *upstream) read(name string, format provider.Format, body object) (all [
 				}
 			}
 		}
-		for _, t := range list(body["tools"]) {
-			tools = append(tools, str(at(t, "name")))
-		}
-		if n, _ := body["max_tokens"].(float64); n < 1 {
-			u.t.Errorf("%s: max_tokens %v", name, body["max_tokens"])
-		}
-	}
-	if fmt.Sprint(tools) != "[read_file edit_file]" {
-		u.t.Errorf("%s: tools %v", name, tools)
 	}
 	return all
 }

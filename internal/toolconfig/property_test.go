@@ -39,16 +39,20 @@ func TestRandomEdits(t *testing.T) {
 	for _, tool := range append(jsonTools(), codexTool()) {
 		written[tool.id] = slices.DeleteFunc(tool.settings(endpoint), func(s setting) bool { return s.raw == "" || s.optional })
 	}
-	seed := rand.Uint64()
+	seed, rounds := rand.Uint64(), 25
+	if fullTests {
+		rounds = 80
+	}
 	t.Logf("seed %d", seed)
 	for _, c := range toolCases {
 		t.Run(c.id, func(t *testing.T) {
+			t.Parallel()
 			r := rand.New(rand.NewPCG(seed, 1))
 			parse := parseJSON
 			if c.id == "codex" {
 				parse = parseTOML
 			}
-			for i := range 80 {
+			for i := range rounds {
 				e := newEnv(t)
 				// want has what the user set and expects back.
 				want := map[string]string{}

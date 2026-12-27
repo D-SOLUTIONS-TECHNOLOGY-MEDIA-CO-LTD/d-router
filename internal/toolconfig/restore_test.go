@@ -290,9 +290,12 @@ func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			orders := 0
-			run := func(order string) {
-				orders++
+			var orders []string
+			limit, count := 4, 208
+			if c.id != "codex" && !fullTests { // Codex has the most intricate way back
+				limit, count = 3, 35
+			}
+			run := func(t *testing.T, order string) {
 				e := newEnv(t)
 				if c.start != "" {
 					e.write(c.file, c.start)
@@ -336,14 +339,14 @@ func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
 			var next func(order string, connects int, on map[byte]bool)
 			next = func(order string, connects int, on map[byte]bool) {
 				if order != "" && !on['A'] && !on['B'] {
-					run(order)
+					orders = append(orders, order)
 				}
 				for _, who := range []byte("AB") {
 					if order == "" && who == 'B' {
 						continue // the same with other names
 					}
 					with := maps.Clone(on)
-					if with[who] = true; connects < 4 {
+					if with[who] = true; connects < limit {
 						next(order+string(who)+"+", connects+1, with)
 					}
 					if with[who] = false; on[who] {
@@ -352,8 +355,17 @@ func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
 				}
 			}
 			next("", 0, map[byte]bool{})
-			if orders != 208 {
-				t.Errorf("%d orders", orders)
+			if len(orders) != count {
+				t.Errorf("%d orders", len(orders))
+			}
+			const parts = 4
+			for part := range parts {
+				t.Run(fmt.Sprint(part), func(t *testing.T) {
+					t.Parallel()
+					for i := part; i < len(orders); i += parts {
+						run(t, orders[i])
+					}
+				})
 			}
 		})
 	}

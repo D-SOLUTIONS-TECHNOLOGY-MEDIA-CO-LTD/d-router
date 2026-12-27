@@ -37,9 +37,13 @@ type conversation struct {
 	extra  object // more fields for each request
 
 	history []any
+	stop    string // why the last answer ended, as the format spells it
 }
 
-const system = "You edit files with the given tools."
+const (
+	system    = "You edit files with the given tools."
+	maxTokens = 4000
+)
 
 var toolDefs = []struct {
 	name, description string
@@ -105,7 +109,7 @@ func (c *conversation) request(ctx context.Context) (*http.Request, error) {
 		}
 	case provider.Messages:
 		path = "/v1/messages"
-		body["system"], body["messages"], body["max_tokens"] = system, c.history, 4000
+		body["system"], body["messages"], body["max_tokens"] = system, c.history, maxTokens
 		for _, t := range toolDefs {
 			tools = append(tools, object{"name": t.name, "description": t.description, "input_schema": schema(t.params)})
 		}
@@ -170,13 +174,16 @@ func (c *conversation) whole(r io.Reader) ([]any, error) {
 	}
 	switch c.format {
 	case provider.Chat:
+		c.stop = str(at(body, "choices", 0, "finish_reason"))
 		return []any{at(body, "choices", 0, "message")}, nil
 	case provider.Responses:
+		c.stop = str(body["status"])
 		if body["status"] != "completed" {
 			return nil, fmt.Errorf("status %v", body["status"])
 		}
 		return list(body["output"]), nil
 	}
+	c.stop = str(body["stop_reason"])
 	return []any{object{"role": "assistant", "content": body["content"]}}, nil
 }
 
@@ -223,8 +230,8 @@ func (c *conversation) assemble(r io.Reader) ([]any, error) {
 		}
 		switch c.format {
 		case provider.Chat:
-			if at(data, "choices", 0, "finish_reason") != nil {
-				finished = true
+			if reason := at(data, "choices", 0, "finish_reason"); reason != nil {
+				finished, c.stop = true, str(reason)
 			}
 			delta, _ := at(data, "choices", 0, "delta").(object)
 			if s, ok := delta["content"].(string); ok {
@@ -256,6 +263,7 @@ func (c *conversation) assemble(r io.Reader) ([]any, error) {
 			case "response.output_item.done":
 				items = append(items, data["item"])
 			case "response.completed":
+				c.stop = str(at(data, "response", "status"))
 				if n := len(list(at(data, "response", "output"))); n != 0 && n != len(items) {
 					return nil, fmt.Errorf("%d items, but %d at the end", len(items), n)
 				}
@@ -289,7 +297,8 @@ func (c *conversation) assemble(r io.Reader) ([]any, error) {
 					items[i].(object)["input"] = json.RawMessage(s)
 				}
 			case "message_delta":
-				finished = at(data, "delta", "stop_reason") != nil
+				c.stop = str(at(data, "delta", "stop_reason"))
+				finished = c.stop != ""
 			case "message_stop":
 				if !finished {
 					return nil, errors.New("message_stop without stop_reason")

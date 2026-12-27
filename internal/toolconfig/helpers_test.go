@@ -19,6 +19,10 @@ const (
 	testPort = 20777
 )
 
+// fullTests makes the longest tests try everything. Without it they try enough to notice
+// a mistake soon: go test -race takes four times as long.
+var fullTests = os.Getenv("DROUTER_TEST_FULL") != ""
+
 var endpoint = Endpoint{Port: testPort, Key: testKey}
 
 // env is a manager whose home, environment and data directory are temporary.

@@ -77,6 +77,18 @@ type fixture struct {
 	url string
 }
 
+// Stop and Close first drop the spare connections of the client: a server that shuts down
+// waits 5 seconds for one that never had a request.
+func (f *fixture) Stop(ctx context.Context) error {
+	http.DefaultClient.CloseIdleConnections()
+	return f.Engine.Stop(ctx)
+}
+
+func (f *fixture) Close() error {
+	http.DefaultClient.CloseIdleConnections()
+	return f.Engine.Close()
+}
+
 // open opens an engine that calls the providers through transport.
 func open(t *testing.T, transport http.RoundTripper) *fixture {
 	t.Helper()
@@ -149,6 +161,12 @@ func (f *fixture) tool(up *upstream, format provider.Format, stream bool) *conve
 	if format == provider.Messages {
 		c.header.Set("Anthropic-Version", "2023-06-01")
 	}
+	switch format {
+	case provider.Chat:
+		c.extra = object{"max_tokens": maxTokens}
+	case provider.Responses:
+		c.extra = object{"max_output_tokens": maxTokens}
+	}
 	c.user(prompt)
 	return c
 }
@@ -187,6 +205,11 @@ func compare(t *testing.T, turn int, got, want []entry) {
 	}
 }
 
+// stops is how an answer with calls ends in each format, and one without.
+var stops = map[provider.Format][2]string{
+	provider.Messages: {"tool_use", "end_turn"}, provider.Chat: {"tool_calls", "stop"}, provider.Responses: {"completed", "completed"},
+}
+
 // converse goes through the script and checks both sides. before runs ahead of every
 // turn. The result has the provider of each request.
 func converse(t *testing.T, up *upstream, c *conversation, before func(turn int)) (used []string) {
@@ -205,6 +228,13 @@ func converse(t *testing.T, up *upstream, c *conversation, before func(turn int)
 		}
 		if a.text != want.text || len(a.calls) != len(want.calls) {
 			t.Fatalf("turn %d: answer %+v, want %+v", turn+1, a, want)
+		}
+		reason := stops[c.format][1]
+		if len(want.calls) > 0 {
+			reason = stops[c.format][0]
+		}
+		if c.stop != reason {
+			t.Errorf("turn %d: the answer ends with %q, want %q", turn+1, c.stop, reason)
 		}
 		requests := up.requests()[first:]
 		for _, r := range requests { // more than one after a failure
