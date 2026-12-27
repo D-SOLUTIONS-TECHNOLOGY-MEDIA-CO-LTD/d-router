@@ -1,0 +1,5 @@
+{"id": "x", "model": "up", "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant",
+  "reasoning_content": "Hm", "content": "Hello", "tool_calls": [
+    {"id": "c1", "type": "function", "function": {"name": "mcp__docs__find", "arguments": "{\"n\":12345678901234567890}"}},
+    {"id": "c2", "type": "function", "function": {"name": "apply_patch", "arguments": "{\"input\":\"a\\nb\"}"}}]}}],
+ "usage": {"prompt_tokens": 100, "completion_tokens": 7, "prompt_tokens_details": {"cached_tokens": 40}, "completion_tokens_details": {"reasoning_tokens": 2}}}

@@ -1,0 +1,32 @@
+{
+  "id": "chatcmpl-1",
+  "object": "chat.completion",
+  "model": "up-model",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "a"
+          },
+          {
+            "type": "text",
+            "text": "b"
+          }
+        ],
+        "reasoning": "hm"
+      },
+      "finish_reason": "length"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 7,
+    "prompt_tokens_details": {
+      "cached_tokens": 40
+    }
+  }
+}

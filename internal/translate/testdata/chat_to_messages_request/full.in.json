@@ -1,0 +1,24 @@
+{
+  "model": "main", "stream": true, "stream_options": {"include_usage": true}, "max_tokens": 10, "max_completion_tokens": 20,
+  "temperature": 1.7, "top_p": 0.9, "stop": "END", "n": 1, "seed": 1, "user": "u", "logprobs": true,
+  "presence_penalty": 1, "frequency_penalty": 1, "reasoning_effort": "high", "response_format": {"type": "json_object"},
+  "tool_choice": "required", "parallel_tool_calls": false,
+  "messages": [
+    {"role": "system", "content": "One"},
+    {"role": "user", "content": [{"type": "text", "text": "Look"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA==", "detail": "low"}}]},
+    {"role": "user", "content": "at this"},
+    {"role": "assistant", "content": null, "reasoning_content": "r", "tool_calls": [
+      {"id": "functions.f:0", "type": "function", "function": {"name": "f", "arguments": "{\"n\": 12345678901234567890}"}},
+      {"id": "b", "type": "function", "function": {"name": "g", "arguments": ""}}]},
+    {"role": "tool", "tool_call_id": "functions.f:0", "content": "1"},
+    {"role": "developer", "content": [{"type": "text", "text": "Two"}]},
+    {"role": "tool", "tool_call_id": "b", "content": [{"type": "text", "text": "2"}]},
+    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://i/x.png"}}]},
+    {"role": "assistant", "content": "Done"}
+  ],
+  "tools": [
+    {"type": "function", "function": {"name": "f", "description": "F", "strict": true, "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}}}},
+    {"type": "function", "function": {"name": "g"}},
+    {"type": "function", "function": {"name": "h", "parameters": {}}}
+  ]
+}

@@ -1,0 +1,3 @@
+{"model":"main","max_tokens":10,"stream":false,
+ "system":[{"type":"text","text":"One","cache_control":{"type":"ephemeral"}},{"type":"text","text":"Two"}],
+ "messages":[{"role":"user","content":"hi"}]}

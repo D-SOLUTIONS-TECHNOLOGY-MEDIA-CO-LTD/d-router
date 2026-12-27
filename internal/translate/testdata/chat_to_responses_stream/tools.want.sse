@@ -1,0 +1,72 @@
+event: response.created
+data: {"type": "response.created", "sequence_number": 0, "response": {"id": "resp_1", "object": "response", "created_at": 0, "status": "in_progress", "error": null, "incomplete_details": null, "model": "main", "output": [], "usage": null}}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "sequence_number": 1, "output_index": 0, "item": {"type": "reasoning", "id": "rs_2", "status": "in_progress", "summary": []}}
+
+event: response.reasoning_summary_part.added
+data: {"type": "response.reasoning_summary_part.added", "sequence_number": 2, "part": {"type": "summary_text", "text": ""}, "item_id": "rs_2", "output_index": 0, "summary_index": 0}
+
+event: response.reasoning_summary_text.delta
+data: {"type": "response.reasoning_summary_text.delta", "sequence_number": 3, "delta": "Hm", "item_id": "rs_2", "output_index": 0, "summary_index": 0}
+
+event: response.reasoning_summary_text.done
+data: {"type": "response.reasoning_summary_text.done", "sequence_number": 4, "text": "Hm", "item_id": "rs_2", "output_index": 0, "summary_index": 0}
+
+event: response.reasoning_summary_part.done
+data: {"type": "response.reasoning_summary_part.done", "sequence_number": 5, "part": {"type": "summary_text", "text": "Hm"}, "item_id": "rs_2", "output_index": 0, "summary_index": 0}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "sequence_number": 6, "output_index": 0, "item": {"type": "reasoning", "id": "rs_2", "status": "completed", "summary": [{"type": "summary_text", "text": "Hm"}]}}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "sequence_number": 7, "output_index": 1, "item": {"type": "message", "id": "msg_3", "status": "in_progress", "role": "assistant", "content": []}}
+
+event: response.content_part.added
+data: {"type": "response.content_part.added", "sequence_number": 8, "part": {"type": "output_text", "text": "", "annotations": [], "logprobs": []}, "item_id": "msg_3", "output_index": 1, "content_index": 0}
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "sequence_number": 9, "delta": "Hel", "logprobs": [], "item_id": "msg_3", "output_index": 1, "content_index": 0}
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "sequence_number": 10, "delta": "lo", "logprobs": [], "item_id": "msg_3", "output_index": 1, "content_index": 0}
+
+event: response.output_text.done
+data: {"type": "response.output_text.done", "sequence_number": 11, "text": "Hello", "logprobs": [], "item_id": "msg_3", "output_index": 1, "content_index": 0}
+
+event: response.content_part.done
+data: {"type": "response.content_part.done", "sequence_number": 12, "part": {"type": "output_text", "text": "Hello", "annotations": [], "logprobs": []}, "item_id": "msg_3", "output_index": 1, "content_index": 0}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "sequence_number": 13, "output_index": 1, "item": {"type": "message", "id": "msg_3", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "Hello", "annotations": [], "logprobs": []}]}}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "sequence_number": 14, "output_index": 2, "item": {"type": "function_call", "id": "fc_4", "status": "in_progress", "call_id": "c1", "name": "find", "namespace": "mcp__docs", "arguments": ""}}
+
+event: response.function_call_arguments.delta
+data: {"type": "response.function_call_arguments.delta", "sequence_number": 15, "delta": "{\"n\":", "item_id": "fc_4", "output_index": 2}
+
+event: response.function_call_arguments.delta
+data: {"type": "response.function_call_arguments.delta", "sequence_number": 16, "delta": "12345678901234567890}", "item_id": "fc_4", "output_index": 2}
+
+event: response.function_call_arguments.done
+data: {"type": "response.function_call_arguments.done", "sequence_number": 17, "name": "find", "arguments": "{\"n\":12345678901234567890}", "item_id": "fc_4", "output_index": 2}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "sequence_number": 18, "output_index": 2, "item": {"type": "function_call", "id": "fc_4", "status": "completed", "call_id": "c1", "name": "find", "namespace": "mcp__docs", "arguments": "{\"n\":12345678901234567890}"}}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "sequence_number": 19, "output_index": 3, "item": {"type": "custom_tool_call", "id": "ctc_5", "status": "in_progress", "call_id": "c2", "name": "apply_patch", "input": ""}}
+
+event: response.custom_tool_call_input.delta
+data: {"type": "response.custom_tool_call_input.delta", "sequence_number": 20, "delta": "a\nb", "call_id": "c2", "item_id": "ctc_5", "output_index": 3}
+
+event: response.custom_tool_call_input.done
+data: {"type": "response.custom_tool_call_input.done", "sequence_number": 21, "input": "a\nb", "item_id": "ctc_5", "output_index": 3}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "sequence_number": 22, "output_index": 3, "item": {"type": "custom_tool_call", "id": "ctc_5", "status": "completed", "call_id": "c2", "name": "apply_patch", "input": "a\nb"}}
+
+event: response.completed
+data: {"type": "response.completed", "sequence_number": 23, "response": {"id": "resp_1", "object": "response", "created_at": 0, "status": "completed", "error": null, "incomplete_details": null, "model": "main", "output": [{"type": "reasoning", "id": "rs_2", "status": "completed", "summary": [{"type": "summary_text", "text": "Hm"}]}, {"type": "message", "id": "msg_3", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "Hello", "annotations": [], "logprobs": []}]}, {"type": "function_call", "id": "fc_4", "status": "completed", "call_id": "c1", "name": "find", "namespace": "mcp__docs", "arguments": "{\"n\":12345678901234567890}"}, {"type": "custom_tool_call", "id": "ctc_5", "status": "completed", "call_id": "c2", "name": "apply_patch", "input": "a\nb"}], "usage": {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": 7, "output_tokens_details": {"reasoning_tokens": 2}, "total_tokens": 107}}}
+

@@ -1,0 +1,31 @@
+{
+  "model": "main", "stream": true, "instructions": "Be brief.", "store": false,
+  "include": ["reasoning.encrypted_content"], "prompt_cache_key": "k", "service_tier": "auto",
+  "metadata": {"a": "b"}, "truncation": "auto", "client_metadata": {"x": "y"},
+  "tool_choice": "auto", "parallel_tool_calls": true, "temperature": 0.5, "top_p": 0.9, "max_output_tokens": 500,
+  "reasoning": {"effort": "high", "summary": "auto"},
+  "text": {"verbosity": "low", "format": {"type": "json_schema", "name": "out", "strict": true, "schema": {"type": "object"}}},
+  "input": [
+    {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "Rules"}]},
+    {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Look"}, {"type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "high"}]},
+    {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "hm"}], "encrypted_content": "e"},
+    {"type": "message", "role": "assistant", "id": "msg_1", "status": "completed", "phase": "commentary", "content": [{"type": "output_text", "text": "Working", "annotations": []}]},
+    {"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "exec_command", "arguments": "{\"n\":12345678901234567890}"},
+    {"type": "custom_tool_call", "call_id": "c2", "name": "apply_patch", "input": "*** Begin \"Patch\"\n<x>"},
+    {"type": "function_call", "call_id": "c3", "namespace": "mcp__docs", "name": "find", "arguments": ""},
+    {"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search", "query": "q"}},
+    {"type": "function_call_output", "call_id": "c1", "output": [{"type": "input_text", "text": "shot"}, {"type": "input_image", "image_url": "https://i/x.png"}]},
+    {"type": "custom_tool_call_output", "call_id": "c2", "output": "patched"},
+    {"type": "function_call_output", "call_id": "c3", "output": ""},
+    {"role": "user", "content": "Next"}
+  ],
+  "tools": [
+    {"type": "function", "name": "exec_command", "description": "Run", "strict": false, "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}}},
+    {"type": "custom", "name": "apply_patch", "description": "Edit files", "format": {"type": "grammar", "syntax": "lark", "definition": "start: patch"}},
+    {"type": "custom", "name": "note"},
+    {"type": "namespace", "name": "mcp__docs", "description": "Docs", "tools": [{"type": "function", "name": "find", "description": "Find", "parameters": {"type": "object"}}]},
+    {"type": "namespace", "name": "functions", "description": "", "tools": [{"type": "function", "name": "plan"}]},
+    {"type": "web_search", "external_web_access": true},
+    {"type": "local_shell"}
+  ]
+}

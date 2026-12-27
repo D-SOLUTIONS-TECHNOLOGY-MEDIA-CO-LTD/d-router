@@ -1,0 +1,6 @@
+{"model":"main","max_tokens":10,
+ "tools":[{"type":"web_search_20250305","name":"web_search","max_uses":8}],
+ "tool_choice":{"type":"tool","name":"web_search","disable_parallel_tool_use":true},
+ "messages":[{"role":"user","content":"search"},
+  {"role":"assistant","content":[{"type":"server_tool_use","id":"s1","name":"web_search","input":{"query":"q"}},{"type":"web_search_tool_result","tool_use_id":"s1","content":[]},{"type":"text","text":"Found."}]},
+  {"role":"user","content":"more"}]}

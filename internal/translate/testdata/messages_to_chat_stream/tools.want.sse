@@ -1,0 +1,22 @@
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"reasoning_content": "Hm"}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"content": "Hello"}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "t1", "type": "function", "function": {"name": "f", "arguments": ""}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"n\":"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "12345678901234567890}"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "id": "t2", "type": "function", "function": {"name": "g", "arguments": ""}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "function": {"arguments": "{}"}}]}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+
+data: {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": "main", "choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 7, "total_tokens": 107, "prompt_tokens_details": {"cached_tokens": 40}}}
+
+data: [DONE]
+

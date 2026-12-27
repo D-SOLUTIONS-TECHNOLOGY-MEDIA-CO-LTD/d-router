@@ -1,0 +1,3 @@
+{"model":"main","max_tokens":10,"tools":[{"name":"ToolSearch","input_schema":{"type":"object"}},{"name":"fetch","defer_loading":true,"input_schema":{"type":"object"}}],
+ "messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"ToolSearch","input":{"query":"fetch"}}]},
+  {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"fetch"},{"type":"tool_reference","tool_name":"other"}]}]}]}

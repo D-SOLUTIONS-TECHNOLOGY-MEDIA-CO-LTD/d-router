@@ -1,0 +1,1 @@
+{"model": "main", "input": "Hi", "previous_response_id": "", "reasoning": {}, "text": {"format": {"type": "text"}}, "tool_choice": "required", "parallel_tool_calls": false}

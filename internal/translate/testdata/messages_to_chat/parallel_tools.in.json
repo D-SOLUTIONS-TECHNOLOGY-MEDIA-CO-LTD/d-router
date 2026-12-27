@@ -1,0 +1,9 @@
+{"model":"main","max_tokens":10,
+ "tools":[{"name":"read","input_schema":{"type":"object"}},{"name":"shot","input_schema":{"type":"object"}}],
+ "tool_choice":{"type":"any"},
+ "messages":[{"role":"user","content":"go"},
+  {"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read","input":{"p":"a"}},{"type":"tool_use","id":"t2","name":"shot","input":{}}]},
+  {"role":"user","content":[
+   {"type":"text","text":"Continue."},
+   {"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"line 1"},{"type":"text","text":"line 2"}]},
+   {"type":"tool_result","tool_use_id":"t2","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/"}}]}]}]}

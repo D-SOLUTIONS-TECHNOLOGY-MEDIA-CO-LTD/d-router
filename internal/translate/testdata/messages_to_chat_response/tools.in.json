@@ -1,0 +1,4 @@
+{"id": "msg_x", "type": "message", "role": "assistant", "model": "up", "stop_reason": "tool_use", "stop_sequence": null,
+ "content": [{"type": "thinking", "thinking": "Hm", "signature": "s"}, {"type": "redacted_thinking", "data": "d"}, {"type": "text", "text": "Hel"}, {"type": "text", "text": "lo"},
+  {"type": "tool_use", "id": "t1", "name": "f", "input": {"n": 12345678901234567890}}, {"type": "tool_use", "id": "t2", "name": "g", "input": {}}],
+ "usage": {"input_tokens": 50, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 10, "output_tokens": 7}}

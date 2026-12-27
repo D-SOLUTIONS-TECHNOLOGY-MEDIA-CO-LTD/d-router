@@ -1,0 +1,6 @@
+{"model":"up-model","max_tokens":10,
+ "tools":[{"type":"function","function":{"name":"get_id","description":"Get an id","parameters":{"type":"object","properties":{"n":{"type":"integer","maximum":12345678901234567890}}}}}],
+ "tool_choice":{"type":"function","function":{"name":"get_id"}},"parallel_tool_calls":false,
+ "messages":[{"role":"user","content":"go"},
+  {"role":"assistant","content":"Calling.","tool_calls":[{"id":"t1","type":"function","function":{"name":"get_id","arguments":"{\"n\":12345678901234567890}"}}]},
+  {"role":"tool","tool_call_id":"t1","content":"ok"}]}

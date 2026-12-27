@@ -1,0 +1,5 @@
+{"id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "main",
+ "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": "Hello", "reasoning_content": "Hm", "tool_calls": [
+   {"id": "t1", "type": "function", "function": {"name": "f", "arguments": "{\"n\":12345678901234567890}"}},
+   {"id": "t2", "type": "function", "function": {"name": "g", "arguments": "{}"}}]}}],
+ "usage": {"prompt_tokens": 100, "completion_tokens": 7, "total_tokens": 107, "prompt_tokens_details": {"cached_tokens": 40}}}

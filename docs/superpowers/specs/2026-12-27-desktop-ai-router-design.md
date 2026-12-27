@@ -104,22 +104,23 @@ Quy tắc chuyển sang mục kế tiếp:
 
 | Tình huống | Xử lý |
 |---|---|
-| Lỗi mạng, hết 30 giây chưa nhận response header, 5xx | Chuyển; tạm bỏ qua mục đó 30 giây |
+| Lỗi mạng, quá giới hạn thời gian (xem dưới), 5xx | Chuyển; tạm bỏ qua mục đó 30 giây |
 | 429 | Chuyển; tạm bỏ qua theo `Retry-After`, nếu không có thì 60 giây |
 | 401, 403, 402 | Chuyển; đánh dấu nhà cung cấp "Cần kiểm tra key" đến khi người dùng sửa hoặc thử lại |
 | 404 model | Chuyển; đánh dấu model không khả dụng |
 | 400, 413, 422 | Không chuyển; trả lỗi về công cụ |
 | Đã gửi byte nội dung đầu tiên cho công cụ | Không chuyển; kết thúc stream bằng sự kiện lỗi đúng format |
 
-Timeout 30 giây áp dụng cho request streaming; request không streaming dùng 10 phút. Hết danh sách thì trả lỗi cuối cùng cùng tóm tắt các mục đã thử. Mỗi nhà cung cấp có một key trong v1.
+Request streaming có giới hạn riêng cho từng giai đoạn: kết nối 30 giây, gửi request 5 phút, chờ response header 30 giây; khi đang stream, 5 phút không nhận được byte nào thì dừng. Request không streaming dùng 10 phút cho toàn bộ. Hết danh sách thì trả lỗi cuối cùng cùng tóm tắt các mục đã thử. Nếu mọi mục đều lỗi do key thì trả 502, vì công cụ hiểu 401 là lỗi đăng nhập của chính nó. Mỗi nhà cung cấp có một key trong v1.
 
 ### 4.4 Dịch format
 
 Mỗi nhà cung cấp khai báo một hoặc nhiều format gốc. Mặc định: Anthropic dùng Messages; OpenAI dùng Responses và Chat; Gemini, OpenRouter, DeepSeek, Tùy chỉnh dùng Chat (Gemini qua endpoint tương thích OpenAI). Ở M1 kiểm tra endpoint Messages gốc của OpenRouter; nếu tool call chạy đúng thì dùng để bớt một lượt dịch. Với DeepSeek giữ Chat, vì mã nguồn 9router ghi nhận endpoint Messages của họ từ chối tool do client định nghĩa.
 
-- Cùng format: chuyển thẳng, chỉ thay model và header xác thực, giữ nguyên các trường App không biết và các header thật do công cụ gửi (ví dụ `anthropic-beta`, `User-Agent`).
+- Cùng format: chuyển thẳng, chỉ thay model và header xác thực, giữ nguyên các trường App không biết và các header thật do công cụ gửi (ví dụ `anthropic-beta`, `User-Agent`); trừ header có tên giống thông tin đăng nhập hoặc phiên (chứa `auth`, `token`, `key`, `secret`, `cookie`, `session`, `password`, `credential`, `jwt`), kể cả `Idempotency-Key`.
 - Khác format: các cặp cần có là Messages sang Chat, Responses sang Chat, Chat sang Messages, Responses sang Messages (đi qua Chat). Messages gửi tới OpenAI cũng đi qua Chat. Model OpenAI chỉ hỗ trợ Responses thì v1 chỉ cho dùng với công cụ gọi Responses, và UI ghi rõ điều này.
 - Phải hỗ trợ: text, ảnh base64, system prompt, tool định nghĩa/gọi/kết quả, tool gọi song song, streaming, usage, stop reason.
+- Request gửi tới Anthropic mà công cụ không đặt `max_tokens` thì dùng 32000.
 - Trường không dịch được thì bỏ và ghi log cục bộ tên trường. Khối thinking không chuyển giữa hai nhà cung cấp khác nhau.
 - Một số nhà cung cấp yêu cầu gửi lại dữ liệu suy luận cùng kết quả tool. Khi format của công cụ không chứa được dữ liệu này, engine giữ nó trong bộ nhớ theo tool call ID, tối đa 1 giờ và có giới hạn dung lượng, không ghi ra đĩa. M1 phải có bài thử nhiều lượt tool cho Gemini và DeepSeek.
 - Tool chạy phía server của nhà cung cấp (ví dụ web search) chỉ hoạt động khi cùng format; khác format thì bỏ khỏi danh sách tool.
@@ -134,7 +135,7 @@ Với mỗi công cụ có 4 thao tác: phát hiện, xem trước, kết nối,
 - Ghi bằng file tạm rồi rename, giữ quyền file và các khóa App không quản lý.
 - File không parse được thì dừng và báo, không ghi đè.
 - Ngắt kết nối: khôi phục giá trị cũ của các khóa App đã sửa. Nếu người dùng đã tự đổi khóa đó sau khi kết nối thì giữ nguyên giá trị của họ. (Chức năng reset của 9router xóa hẳn `ANTHROPIC_BASE_URL` và `ANTHROPIC_AUTH_TOKEN`, kể cả giá trị có từ trước.)
-- Giá trị cũ có thể là secret, nên lưu trong Keychain.
+- Giá trị cũ có thể là secret, nên lưu trong file đã mã hóa ở thư mục dữ liệu của App; Keychain chỉ giữ khóa mã hóa.
 - Trước khi kết nối, App báo rõ: từ lúc này công cụ dùng API key và tính tiền theo mức sử dụng, thay cho gói thuê bao đang đăng nhập (nếu có). Không chọn sẵn công cụ nào.
 
 | Công cụ | File | Nội dung |

@@ -1,0 +1,28 @@
+{
+  "model": "up-model", "stream": true, "stream_options": {"include_usage": true},
+  "tool_choice": "auto", "parallel_tool_calls": true, "temperature": 0.5, "top_p": 0.9, "max_tokens": 500,
+  "reasoning_effort": "high",
+  "response_format": {"type": "json_schema", "json_schema": {"name": "out", "strict": true, "schema": {"type": "object"}}},
+  "messages": [
+    {"role": "system", "content": "Be brief."},
+    {"role": "system", "content": "Rules"},
+    {"role": "user", "content": [{"type": "text", "text": "Look"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]},
+    {"role": "assistant", "content": "Working", "tool_calls": [
+      {"id": "c1", "type": "function", "function": {"name": "exec_command", "arguments": "{\"n\":12345678901234567890}"}},
+      {"id": "c2", "type": "function", "function": {"name": "apply_patch", "arguments": "{\"input\":\"*** Begin \\\"Patch\\\"\\n<x>\"}"}},
+      {"id": "c3", "type": "function", "function": {"name": "mcp__docs__find", "arguments": "{}"}}
+    ]},
+    {"role": "tool", "tool_call_id": "c1", "content": "shot"},
+    {"role": "tool", "tool_call_id": "c2", "content": "patched"},
+    {"role": "tool", "tool_call_id": "c3", "content": ""},
+    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://i/x.png"}}]},
+    {"role": "user", "content": "Next"}
+  ],
+  "tools": [
+    {"type": "function", "function": {"name": "exec_command", "description": "Run", "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}}}},
+    {"type": "function", "function": {"name": "apply_patch", "description": "Edit files\n\nThe input must match this lark grammar:\nstart: patch", "parameters": {"type": "object", "properties": {"input": {"type": "string"}}, "required": ["input"], "additionalProperties": false}}},
+    {"type": "function", "function": {"name": "note", "parameters": {"type": "object", "properties": {"input": {"type": "string"}}, "required": ["input"], "additionalProperties": false}}},
+    {"type": "function", "function": {"name": "mcp__docs__find", "description": "Find", "parameters": {"type": "object"}}},
+    {"type": "function", "function": {"name": "plan", "parameters": {"type": "object", "properties": {}}}}
+  ]
+}
