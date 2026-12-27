@@ -172,3 +172,29 @@ func TestUnsupportedPair(t *testing.T) {
 		t.Errorf("err = %v, want a non-ErrInvalid error", err)
 	}
 }
+
+func TestUnknownBlocksOutsideUserContent(t *testing.T) {
+	assistant := func(kind string) string {
+		return `{"model":"m","messages":[{"role":"assistant","content":[{"type":"` + kind + `","x":"private"}]}]}`
+	}
+	system := func(kind string) string {
+		return `{"model":"m","system":[{"type":"` + kind + `","x":"private"}],"messages":[{"role":"user","content":"a"}]}`
+	}
+	for where, body := range map[string]func(string) string{"assistant": assistant, "system": system} {
+		for _, kind := range []string{"document", "image", "tool_us", "made_up_tool_result"} {
+			_, err := Request(provider.Messages, provider.Chat, []byte(body(kind)), "up")
+			want := `unsupported content block "` + kind + `"`
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %s: err = %v, want ErrInvalid with %s", where, kind, err, want)
+			}
+		}
+		for _, kind := range []string{"thinking", "redacted_thinking", "server_tool_use", "mcp_tool_use",
+			"mcp_tool_result", "web_search_tool_result", "web_fetch_tool_result", "code_execution_tool_result",
+			"bash_code_execution_tool_result", "text_editor_code_execution_tool_result", "tool_search_tool_result"} {
+			res, err := Request(provider.Messages, provider.Chat, []byte(body(kind)), "up")
+			if err != nil || !reflect.DeepEqual(res.Dropped, []string{kind}) {
+				t.Errorf("%s %s: err = %v, Dropped = %q", where, kind, err, res.Dropped)
+			}
+		}
+	}
+}

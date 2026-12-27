@@ -157,6 +157,26 @@ func contentBlocks(raw json.RawMessage) ([]block, error) {
 	return blocks, nil
 }
 
+// providerOnly lists the blocks that mean nothing to another provider: reasoning
+// and the calls and results of tools the original provider ran itself.
+var providerOnly = map[string]bool{
+	"thinking": true, "redacted_thinking": true,
+	"server_tool_use": true, "mcp_tool_use": true, "mcp_tool_result": true,
+	"web_search_tool_result": true, "web_fetch_tool_result": true, "tool_search_tool_result": true,
+	"code_execution_tool_result": true, "bash_code_execution_tool_result": true,
+	"text_editor_code_execution_tool_result": true,
+}
+
+// drop records a provider-only block. Any other block would silently change the
+// history, so it is an error.
+func (b block) drop(dropped drops) error {
+	if !providerOnly[b.kind] {
+		return invalid("unsupported content block %q", b.kind)
+	}
+	dropped[b.kind] = true
+	return nil
+}
+
 // text returns the text of a text block.
 func (b block) text(dropped drops) (string, error) {
 	dropped.unknown(b.object, "type", "text")
@@ -217,7 +237,9 @@ func systemMessage(out []chatMessage, content json.RawMessage, dropped drops) ([
 	var texts []string
 	for _, b := range blocks {
 		if b.kind != "text" {
-			dropped[b.kind] = true
+			if err := b.drop(dropped); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		text, err := b.text(dropped)
@@ -344,7 +366,9 @@ func assistantMessage(out []chatMessage, content json.RawMessage, dropped drops)
 			}
 			msg.ToolCalls = append(msg.ToolCalls, call)
 		default:
-			dropped[b.kind] = true
+			if err := b.drop(dropped); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(texts) > 0 {
