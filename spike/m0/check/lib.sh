@@ -35,4 +35,11 @@ serve_files() {
 	wait_for 30 curl -sf -m 2 -o /dev/null http://127.0.0.1:8099/manifest.json || result SERVER FAIL "no manifest from $1"
 }
 stop_files() { kill $server; wait $server 2> /dev/null; }
+# picture FILE: a screenshot. On CI it also goes into the log, as base64.
+picture() {
+	screencapture -x "$1" || { echo "no screenshot"; return; }
+	[ -n "${CI:-}" ] || return 0
+	sips -Z 900 -s format jpeg -s formatOptions 45 "$1" --out "$1.jpg" > /dev/null
+	echo "PICTURE $1 $(base64 < "$1.jpg" | tr -d '\n')"
+}
 finish() { exit $failed; }

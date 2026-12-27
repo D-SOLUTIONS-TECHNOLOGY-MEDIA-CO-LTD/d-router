@@ -5,7 +5,7 @@ app=$1
 start "$app"; check A0 "the app answers" up
 post show; sleep 2
 check A0 "the window is shown" "is windowVisible true"
-screencapture -x window.png || echo "no screenshot"
+picture window.png
 pid=$(field pid)
 check A1 "Dock icon with the window" "is dockVisible true"
 post close; sleep 1

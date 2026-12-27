@@ -41,14 +41,19 @@ set_ test one.in > /dev/null
 ( security find-generic-password -s "D-Router M0" -a test -w > other.out 2>&1 ) & pid=$!
 ( sleep 10; kill $pid 2> /dev/null ) &
 wait $pid
-if [ "$(cat other.out)" = secret ]; then
+# go-keyring stores base64.
+if grep -q "$(printf secret | base64)" other.out; then
 	result A6 INFO "another program READS the secret without a question"
 else
 	result A6 INFO "another program does not read the secret: $(cat other.out)"
 fi
 if [ -n "${M0_TEMP_KEYCHAIN:-}" ]; then
 	security lock-keychain "$k"
+	begin=$SECONDS
+	( sleep 6; picture locked.png; ps -axo comm= | grep -i securityagent ) & watcher=$!
 	code=$(get_ test locked.out)
+	wait $watcher
+	result A5 INFO "locked: answer '$code' after $((SECONDS - begin)) s"
 	check A5 "locked: an error in 10 s, and not 404 ($code $(cat locked.out))" "[ $code = 500 ]"
 	security unlock-keychain -p m0 "$k"
 fi
