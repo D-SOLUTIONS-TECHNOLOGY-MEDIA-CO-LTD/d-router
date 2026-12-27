@@ -1,0 +1,40 @@
+{
+  "id": "chatcmpl-1",
+  "object": "chat.completion",
+  "model": "up-model",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "one",
+              "arguments": "{\"n\":12345678901234567890}"
+            }
+          },
+          {
+            "id": "call_2",
+            "type": "function",
+            "function": {
+              "name": "two",
+              "arguments": ""
+            }
+          }
+        ]
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 7,
+    "prompt_tokens_details": {
+      "cached_tokens": 40
+    }
+  }
+}
