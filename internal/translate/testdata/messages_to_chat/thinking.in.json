@@ -1,0 +1,5 @@
+{"model":"main","max_tokens":10,"thinking":{"type":"enabled","budget_tokens":1000},"service_tier":"auto",
+ "context_management":{"edits":[]},"output_config":{"effort":"high"},
+ "messages":[{"role":"user","content":"a"},
+  {"role":"assistant","content":[{"type":"thinking","thinking":"secret","signature":"sig"},{"type":"redacted_thinking","data":"zzz"}]},
+  {"role":"user","content":[{"type":"text","text":"b","cache_control":{"type":"ephemeral"}}]}]}

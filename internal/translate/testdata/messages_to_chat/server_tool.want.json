@@ -1,0 +1,2 @@
+{"model":"up-model","max_tokens":10,
+ "messages":[{"role":"user","content":"search"},{"role":"assistant","content":"Found."},{"role":"user","content":"more"}]}

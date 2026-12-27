@@ -1,0 +1,174 @@
+package translate
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"drouter/internal/provider"
+)
+
+// decode keeps numbers as their literal text.
+func decode(t *testing.T, b []byte) any {
+	t.Helper()
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return v
+}
+
+func TestMessagesToChat(t *testing.T) {
+	dropped := map[string][]string{
+		"text":           {"metadata", "top_k"},
+		"system_array":   {"cache_control"},
+		"image":          nil,
+		"one_tool":       nil,
+		"parallel_tools": nil,
+		"is_error":       nil,
+		"server_tool": {"parallel_tool_calls", "server_tool_use", "tool:web_search_20250305",
+			"tool_choice", "web_search_tool_result"},
+		"thinking": {"cache_control", "context_management", "output_config", "redacted_thinking",
+			"service_tier", "thinking"},
+	}
+	for name, wantDropped := range dropped {
+		t.Run(name, func(t *testing.T) {
+			read := func(suffix string) []byte {
+				b, err := os.ReadFile(filepath.Join("testdata", "messages_to_chat", name+suffix))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			res, err := Request(provider.Messages, provider.Chat, read(".in.json"), "up-model")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := decode(t, res.Body), decode(t, read(".want.json")); !reflect.DeepEqual(got, want) {
+				t.Errorf("body = %s", res.Body)
+			}
+			if !reflect.DeepEqual(res.Dropped, wantDropped) {
+				t.Errorf("Dropped = %q, want %q", res.Dropped, wantDropped)
+			}
+		})
+	}
+}
+
+func TestMessagesToChatInvalid(t *testing.T) {
+	msg := func(content string) string {
+		return `{"model":"m","messages":[{"role":"user","content":` + content + `}]}`
+	}
+	cases := map[string]string{
+		"broken json":       `{"model":`,
+		"not an object":     `[1]`,
+		"trailing data":     msg(`"a"`) + `{}`,
+		"no messages":       `{"model":"m"}`,
+		"empty messages":    `{"model":"m","messages":[]}`,
+		"bad role":          `{"model":"m","messages":[{"role":"tool","content":"a"}]}`,
+		"content number":    msg(`1`),
+		"tool_use no id":    `{"model":"m","messages":[{"role":"assistant","content":[{"type":"tool_use","name":"a"}]}]}`,
+		"result no id":      msg(`[{"type":"tool_result","content":"a"}]`),
+		"image file source": msg(`[{"type":"image","source":{"type":"file","file_id":"f"}}]`),
+		"stream string":     `{"model":"m","stream":"yes","messages":[{"role":"user","content":"a"}]}`,
+		"tool_choice type":  `{"model":"m","tool_choice":{"type":"x"},"messages":[{"role":"user","content":"a"}]}`,
+		"tool no name":      `{"model":"m","tools":[{"input_schema":{}}],"messages":[{"role":"user","content":"a"}]}`,
+	}
+	for name, body := range cases {
+		if _, err := Request(provider.Messages, provider.Chat, []byte(body), "up"); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+	for block, body := range map[string]string{
+		"document":     msg(`[{"type":"document","source":{"type":"text","data":"private"}}]`),
+		"search_thing": msg(`[{"type":"tool_result","tool_use_id":"t","content":[{"type":"search_thing","x":"private"}]}]`),
+	} {
+		_, err := Request(provider.Messages, provider.Chat, []byte(body), "up")
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), block) {
+			t.Errorf("%s: err = %v, want ErrInvalid naming the block", block, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: error leaks content: %v", block, err)
+		}
+	}
+}
+
+func TestMidConversationSystemMessage(t *testing.T) {
+	body := `{"model":"m","messages":[{"role":"user","content":"a"},{"role":"system","content":[{"type":"text","text":"s"}]}]}`
+	res, err := Request(provider.Messages, provider.Chat, []byte(body), "up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"model":"up","messages":[{"role":"user","content":"a"},{"role":"system","content":"s"}]}`
+	if !reflect.DeepEqual(decode(t, res.Body), decode(t, []byte(want))) {
+		t.Errorf("body = %s", res.Body)
+	}
+}
+
+func TestSameFormat(t *testing.T) {
+	cases := []struct {
+		name     string
+		format   provider.Format
+		in, want string
+	}{
+		{"only model changes", provider.Messages,
+			"{ \"zeta\": 12345678901234567890,\n \"model\" : \"main\", \"nested\":{\"model\":\"keep\",\"s\":\"<a&\\u00e9>\"}, \"stream\":true }",
+			"{ \"zeta\": 12345678901234567890,\n \"model\" : \"up/\\\"x\\\"\", \"nested\":{\"model\":\"keep\",\"s\":\"<a&\\u00e9>\"}, \"stream\":true }"},
+		{"duplicate model", provider.Responses,
+			`{"model":"a","stream":true,"model":null}`,
+			`{"model":"up/\"x\"","stream":true,"model":"up/\"x\""}`},
+		{"chat not streaming", provider.Chat,
+			`{"model":"a","stream":false}`,
+			`{"model":"up/\"x\"","stream":false}`},
+		{"chat stream adds options", provider.Chat,
+			`{"model":"a","stream":true}`,
+			`{"model":"up/\"x\"","stream":true,"stream_options":{"include_usage":true}}`},
+		{"chat stream null options", provider.Chat,
+			`{"stream_options":null,"model":"a","stream":true}`,
+			`{"stream_options":{"include_usage":true},"model":"up/\"x\"","stream":true}`},
+		{"chat stream merges options", provider.Chat,
+			`{"model":"a","stream_options":{"x":12345678901234567890},"stream":true}`,
+			`{"model":"up/\"x\"","stream_options":{"x":12345678901234567890,"include_usage":true},"stream":true}`},
+		{"chat stream overrides false", provider.Chat,
+			`{"model":"a","stream_options":{ "include_usage": false, "x":1 },"stream":true}`,
+			`{"model":"up/\"x\"","stream_options":{ "include_usage": true, "x":1 },"stream":true}`},
+		{"chat stream empty options", provider.Chat,
+			`{"model":"a","stream_options":{},"stream":true}`,
+			`{"model":"up/\"x\"","stream_options":{"include_usage":true},"stream":true}`},
+	}
+	for _, c := range cases {
+		res, err := Request(c.format, c.format, []byte(c.in), `up/"x"`)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if string(res.Body) != c.want {
+			t.Errorf("%s: body = %s, want %s", c.name, res.Body, c.want)
+		}
+		if res.Dropped != nil {
+			t.Errorf("%s: Dropped = %q", c.name, res.Dropped)
+		}
+	}
+}
+
+func TestSameFormatInvalid(t *testing.T) {
+	for _, body := range []string{``, `{"model":`, `[]`, `null`, `{"messages":[]}`, `{"model":"a"} x`,
+		`{"model":"a","stream":true,"stream_options":1}`} {
+		if _, err := Request(provider.Chat, provider.Chat, []byte(body), "up"); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%q: err = %v, want ErrInvalid", body, err)
+		}
+	}
+}
+
+func TestUnsupportedPair(t *testing.T) {
+	_, err := Request(provider.Chat, provider.Messages, []byte(`{"model":"a"}`), "up")
+	if err == nil || errors.Is(err, ErrInvalid) {
+		t.Errorf("err = %v, want a non-ErrInvalid error", err)
+	}
+}
