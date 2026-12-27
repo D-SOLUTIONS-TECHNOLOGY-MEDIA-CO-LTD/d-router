@@ -408,7 +408,7 @@ func TestInvalidStreamedArguments(t *testing.T) {
 		"trailing":     {`{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}`, `{"index":0,"function":{"arguments":"{}"}}`},
 		"queued block": {`{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}`, `{"index":1,"id":"d","function":{"name":"g","arguments":"{"}}`},
 	} {
-		for _, finish := range []string{"tool_calls", "length"} {
+		for _, finish := range []string{"tool_calls", "stop", "content_filter"} {
 			chunks := []string{}
 			for _, c := range calls {
 				chunks = append(chunks, toolChunk(c))
@@ -428,6 +428,45 @@ func TestInvalidStreamedArguments(t *testing.T) {
 			checkErrorEvent(t, name+" without [DONE]", provider.Messages, s.Finish(nil))
 		}
 	}
+}
+
+func TestStreamedCallCutByLength(t *testing.T) {
+	const first = `{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}`
+	const length = `{"choices":[{"delta":{},"finish_reason":"length"}]}`
+	for name, c := range map[string]struct {
+		calls []string
+		want  []gotTool
+	}{
+		"open call": {[]string{`{"index":0,"id":"c","function":{"name":"f","arguments":"{\"a\":"}}`},
+			[]gotTool{{"c", "f", `{"a":`}}},
+		"queued call": {[]string{first, `{"index":1,"id":"d","function":{"name":"g","arguments":"{\"b"}}`},
+			[]gotTool{{"c", "f", `{}`}, {"d", "g", `{"b`}}},
+		"before the arguments": {[]string{first, `{"index":1,"id":"d","function":{"name":"g","arguments":""}}`},
+			[]gotTool{{"c", "f", `{}`}, {"d", "g", ``}}},
+	} {
+		for _, last := range []string{"[DONE]", ""} {
+			s := chatToMessagesStream()
+			var events []sse.Event
+			for _, call := range c.calls {
+				events = append(events, pushAll(t, s, dataEvents(toolChunk(call)))...)
+			}
+			events = append(events, pushAll(t, s, dataEvents(length, last))...)
+			events = append(events, s.Finish(nil)...)
+			if got := tools(t, events); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s: tools = %+v, want %+v", name, got, c.want)
+			}
+			if !strings.HasSuffix(names(events), "content_block_stop message_delta message_stop") ||
+				!strings.Contains(dump(events), `"stop_reason":"max_tokens"`) {
+				t.Errorf("%s: want a normal end with max_tokens, got:\n%s", name, dump(events))
+			}
+		}
+	}
+
+	// Only the last call can have been cut.
+	s := chatToMessagesStream()
+	pushAll(t, s, dataEvents(toolChunk(`{"index":0,"id":"c","function":{"name":"f","arguments":"{"}}`),
+		toolChunk(`{"index":1,"id":"d","function":{"name":"g","arguments":"{"}}`), length))
+	checkErrorEvent(t, "earlier call invalid", provider.Messages, s.Finish(nil))
 }
 
 func TestStreamPushErrors(t *testing.T) {

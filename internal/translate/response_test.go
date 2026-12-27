@@ -40,6 +40,36 @@ func TestResponseGeneratesToolID(t *testing.T) {
 	}
 }
 
+func TestResponseCallCutByLength(t *testing.T) {
+	const good = `{"id":"c","function":{"name":"f","arguments":"{\"a\":1}"}}`
+	cut := func(args string) string { return `{"id":"d","function":{"name":"g","arguments":"` + args + `"}}` }
+	respond := func(finish, calls string) ([]byte, error) {
+		body, _, err := Response(provider.Chat, provider.Messages, []byte(`{"choices":[{"finish_reason":"`+finish+
+			`","message":{"content":"hi","tool_calls":[`+calls+`]}}]}`), "main", Hints{})
+		return body, err
+	}
+	want := decode(t, []byte(`[{"type":"text","text":"hi"},{"type":"tool_use","id":"c","name":"f","input":{"a":1}}]`))
+	for _, args := range []string{`{\"b\":`, ``} {
+		body, err := respond("length", good+","+cut(args))
+		if err != nil {
+			t.Errorf("%q: %v", args, err)
+			continue
+		}
+		got := decode(t, body).(map[string]any)
+		if got["stop_reason"] != "max_tokens" || !reflect.DeepEqual(got["content"], want) {
+			t.Errorf("%q: body = %s", args, body)
+		}
+	}
+	if body, err := respond("length", cut("{")+","+good); err == nil {
+		t.Errorf("earlier call invalid: body = %s", body)
+	}
+	for _, finish := range []string{"tool_calls", "stop", "content_filter"} {
+		if body, err := respond(finish, good+","+cut("{")); err == nil {
+			t.Errorf("%s: body = %s", finish, body)
+		}
+	}
+}
+
 func TestResponseErrors(t *testing.T) {
 	call := func(function string) string {
 		return `{"choices":[{"message":{"tool_calls":[{"id":"c","function":` + function + `}]}}]}`

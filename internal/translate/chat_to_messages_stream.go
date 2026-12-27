@@ -20,6 +20,7 @@ type outBlock struct {
 	sent     int             // how much of data was emitted
 	opened   bool
 	complete bool // nothing more can arrive
+	cut      bool // a tool call that the token limit ended early
 }
 
 // chatToMessages emits blocks strictly one after another. Only the first block of
@@ -249,7 +250,7 @@ func (s *chatToMessages) emit(out []sse.Event, b *outBlock) []sse.Event {
 			"type": "content_block_start", "index": s.index, "content_block": empty,
 		}))
 	}
-	if b.kind == "tool_use" && b.complete && strings.TrimSpace(b.data.String()) == "" {
+	if b.kind == "tool_use" && b.complete && !b.cut && strings.TrimSpace(b.data.String()) == "" {
 		b.data.WriteString("{}") // a call without arguments
 	}
 	text := b.data.String()[b.sent:]
@@ -288,16 +289,19 @@ func (s *chatToMessages) start(out []sse.Event) []sse.Event {
 }
 
 // end closes all blocks and the message. Tool calls stay in the queue until here,
-// so every one of them is checked, also those that were already streamed.
+// so every one of them is checked, also those that were already streamed. When the
+// token limit cuts the last call, its partial arguments go out with max_tokens, as
+// the native API does.
 func (s *chatToMessages) end() ([]sse.Event, error) {
 	var kept []*outBlock
 	for _, b := range s.queue {
 		if b.kind == "tool_use" {
+			b.cut = b == s.lastTool && s.finish == "length" && !isObject(b.data.String())
 			blank := strings.TrimSpace(b.data.String()) == ""
 			if b.name == "" && blank {
 				continue // an entry without any data
 			}
-			if b.name == "" || !blank && !isObject(b.data.String()) {
+			if b.name == "" || !blank && !b.cut && !isObject(b.data.String()) {
 				return nil, errToolCall
 			}
 		}

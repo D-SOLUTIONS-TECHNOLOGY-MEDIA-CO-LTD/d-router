@@ -183,7 +183,7 @@ func chatToMessagesResponse(body []byte, model string, _ Hints) ([]byte, Usage, 
 	if len(in.Choices) == 0 {
 		return nil, Usage{}, errContent
 	}
-	message := in.Choices[0].Message
+	message, finish := in.Choices[0].Message, in.Choices[0].FinishReason
 	out := newMessagesReply(model)
 
 	if thinking := message.thinking(); thinking != "" {
@@ -197,7 +197,10 @@ func chatToMessagesResponse(body []byte, model string, _ Hints) ([]byte, Usage, 
 		out.Content = append(out.Content, textBlock{"text", text})
 	}
 	calls := message.calls()
-	for _, call := range calls {
+	for i, call := range calls {
+		if finish == "length" && i == len(calls)-1 && !isObject(call.Function.Arguments) {
+			break // cut by the token limit, and input must be a complete object
+		}
 		input := []byte(strings.TrimSpace(call.Function.Arguments))
 		if len(input) == 0 {
 			input = []byte("{}")
@@ -208,7 +211,7 @@ func chatToMessagesResponse(body []byte, model string, _ Hints) ([]byte, Usage, 
 		out.Content = append(out.Content, newToolUseBlock(call.ID, call.Function.Name, input))
 	}
 
-	reason := stopReason(in.Choices[0].FinishReason, len(calls) > 0)
+	reason := stopReason(finish, len(calls) > 0)
 	out.StopReason = &reason
 	var usage Usage
 	if in.Usage != nil {
