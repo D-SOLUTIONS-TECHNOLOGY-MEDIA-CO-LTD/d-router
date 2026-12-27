@@ -44,6 +44,7 @@ func (e *Engine) commit(change func(*config.Settings), settled ...string) error 
 	defer e.mu.Unlock()
 	e.settings = next
 	e.version++
+	e.changed()
 	for _, id := range settled {
 		delete(e.moving, id)
 	}
@@ -139,7 +140,7 @@ func (e *Engine) providerKey(id string) (storedKey, error) {
 		return storedKey{}, nil
 	}
 	if err != nil {
-		return storedKey{}, fmt.Errorf("read the API key: %w", err)
+		return storedKey{}, fmt.Errorf("%w: read the API key: %w", ErrKeychain, err)
 	}
 	return storedKey{value, true}, nil
 }
@@ -152,7 +153,7 @@ func (e *Engine) setProviderKey(id string, key storedKey) error {
 		err = nil
 	}
 	if err != nil {
-		return fmt.Errorf("store the API key: %w", err)
+		return fmt.Errorf("%w: store the API key: %w", ErrKeychain, err)
 	}
 	return nil
 }
@@ -226,7 +227,7 @@ func (e *Engine) AddProvider(ctx context.Context, p config.Provider, key string)
 	if err := e.saveProvider(p, storedKey{key, true}); err != nil {
 		return err
 	}
-	e.router.Reset(p.ID)
+	e.forget(p.ID)
 	return nil
 }
 
@@ -305,6 +306,7 @@ func (e *Engine) RemoveProvider(id string) error {
 	} else if !key.found {
 		return fmt.Errorf("provider %q is not set up", id)
 	}
+	e.forget(id)
 	return e.setProviderKey(id, storedKey{})
 }
 

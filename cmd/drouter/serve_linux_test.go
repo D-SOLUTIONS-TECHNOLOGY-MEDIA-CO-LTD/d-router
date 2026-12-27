@@ -21,10 +21,11 @@ func TestServerFailure(t *testing.T) {
 	done := make(chan result, 1)
 	go func() { done <- c.runWith(ctx, "", "serve") }()
 	for !(&app{ctx: ctx}).running(atoi(t, port)) {
-		if ctx.Err() != nil {
-			t.Fatal("serve does not answer")
+		select {
+		case r := <-done:
+			t.Fatalf("serve does not answer: %+v", r)
+		case <-time.After(10 * time.Millisecond):
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	// Break the listening socket under the server.
 	broken := false

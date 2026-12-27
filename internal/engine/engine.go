@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -31,6 +32,9 @@ const (
 	reasoningSize = 64 << 20
 )
 
+// ErrKeychain reports that a key could not be read or stored.
+var ErrKeychain = errors.New("the keychain that holds the keys cannot be used")
+
 // Options is what Open needs. Tools, HTTP and Log may be nil.
 type Options struct {
 	DataDir string
@@ -42,13 +46,14 @@ type Options struct {
 
 // hooks are changed by tests only.
 type hooks struct {
-	listen     func(port int) (net.Listener, error)
-	stopLimit  time.Duration // for running requests when the server stops
-	pruneEvery time.Duration
+	listen      func(port int) (net.Listener, error)
+	stopLimit   time.Duration // for running requests when the server stops
+	refusalKept time.Duration // for LastRefusal
+	pruneEvery  time.Duration
 }
 
 func defaultHooks() hooks {
-	return hooks{listen: listen, stopLimit: 10 * time.Second, pruneEvery: 24 * time.Hour}
+	return hooks{listen: listen, stopLimit: 10 * time.Second, refusalKept: 10 * time.Minute, pruneEvery: 24 * time.Hour}
 }
 
 // Engine is safe for concurrent use.
@@ -77,7 +82,16 @@ type Engine struct {
 	current  *instance          // nil when stopped
 	draining map[*instance]bool // former ones that still have requests
 
-	failures chan error // holds the latest one, see Failures
+	lastRefusal *Refusal
+	refusalEnd  *time.Timer
+	lastErrors  map[string]ProviderError
+	refusalLog  map[string]time.Time // when a reason was logged
+
+	failures chan error    // holds the latest one, see Failures
+	changes  chan struct{} // see Changes
+
+	trying chan struct{}       // holds a value during Try
+	tried  chan router.Outcome // of the request of Try
 
 	quit   chan struct{} // closed by Close
 	pruner sync.WaitGroup
@@ -127,7 +141,7 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 	}
 	localKey, err := secrets.EnsureLocalKey(o.Secrets)
 	if err != nil {
-		return nil, fmt.Errorf("the keychain that holds the keys cannot be used: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrKeychain, err)
 	}
 
 	e := &Engine{
@@ -135,6 +149,8 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 		tools: o.Tools, localKey: localKey,
 		life: make(chan struct{}, 1), moving: map[string]bool{},
 		settings: settings, draining: map[*instance]bool{}, failures: make(chan error, 1), quit: make(chan struct{}),
+		lastErrors: map[string]ProviderError{}, refusalLog: map[string]time.Time{}, changes: make(chan struct{}, 1),
+		trying: make(chan struct{}, 1), tried: make(chan router.Outcome, 1),
 	}
 	e.router = router.New(router.Deps{
 		Settings: e.Settings, Secrets: o.Secrets, Key: e.keyFor, HTTP: o.HTTP,
@@ -181,7 +197,13 @@ func (e *Engine) prune() {
 func (e *Engine) LocalKey() string { return e.localKey }
 
 // SetPaused makes the server refuse new requests, or accept them again.
-func (e *Engine) SetPaused(paused bool) { e.paused.Store(paused) }
+func (e *Engine) SetPaused(paused bool) {
+	e.paused.Store(paused)
+	e.changed()
+}
+
+// Paused reports whether the server refuses requests.
+func (e *Engine) Paused() bool { return e.paused.Load() }
 
 // Status is a summary for the user. Requests, Tokens and Switched count from
 // midnight, local time.
@@ -191,6 +213,11 @@ type Status struct {
 	// Providers has the state of every provider, by ID, and of every model in use, by
 	// "provider/model".
 	Providers map[string]router.State
+	// LastRefusal is the last request with a wrong key, until that tool has an answer or
+	// is connected again, for up to 10 minutes.
+	LastRefusal *Refusal
+	// LastErrors has the last failure by provider ID, until that provider answers.
+	LastErrors map[string]ProviderError
 	Totals
 }
 
@@ -199,6 +226,7 @@ func (e *Engine) Status() Status {
 	s := Status{Paused: e.paused.Load(), Port: e.Settings().Port, Providers: e.router.States()}
 	e.mu.Lock()
 	s.Running = e.current != nil
+	s.LastRefusal, s.LastErrors = e.lastRefusal, maps.Clone(e.lastErrors)
 	e.mu.Unlock()
 	var err error
 	if s.Totals, err = today(e.store); err != nil {

@@ -24,6 +24,9 @@ func (e *Engine) record(tool string, o router.Outcome, d time.Duration) {
 		e.log.Error("usage was not recorded", "error", err)
 	}
 
+	e.learn(tool, o)
+	defer e.changed()
+
 	attrs := []any{"tool", tool, "status", o.Status, "ms", d.Milliseconds()}
 	if o.Ref.Provider != "" {
 		attrs = append(attrs, "model", o.Ref.String())

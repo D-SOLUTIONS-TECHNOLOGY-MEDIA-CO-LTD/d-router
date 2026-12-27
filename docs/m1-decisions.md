@@ -86,10 +86,9 @@ Các quyết định dưới đây được đưa ra trong lúc làm M1, khi b�
 
 ### M2
 
-- Engine: lỗi gần nhất của từng nhà cung cấp, "thử lại", trạng thái và xem trước công cụ, 4 ký tự cuối của key, báo thay đổi, khôi phục từ bản sao lưu.
-- Ghi log khi từ chối request (sai key, sai đường dẫn, đang tạm dừng). Hiện `serve` im lặng, người dùng không biết công cụ có gọi tới hay không.
+- Khôi phục từ bản sao lưu.
 - Keychain, cập nhật: xem [m0-results.md](m0-results.md).
 - Ngắt công cụ được khi cơ sở dữ liệu cài đặt bị hỏng (hiện `tool list`, `tool disconnect`, `status` đều lỗi).
-- Độ dài ngữ cảnh theo từng model; gợi ý model cho người mới.
+- Độ dài ngữ cảnh theo từng model.
 - Làm sạch tên tool cho Anthropic; quyết định cách đếm request đã hủy.
 - Ghim GitHub Actions theo commit và thêm `govulncheck`.

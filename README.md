@@ -2,7 +2,23 @@
 
 Ứng dụng định tuyến AI chạy trên máy của bạn: một địa chỉ duy nhất cho các công cụ code, dùng API key của chính bạn, tự chuyển sang model khác khi có lỗi.
 
-> **Trạng thái: đang phát triển.** Chưa có bản cài đặt. Hiện có bản chạy từ dòng lệnh (`drouter`), app macOS làm sau.
+> **Trạng thái: đang phát triển.** App macOS đang được thử, chưa có trang tải. Bạn có thể tự đóng gói, hoặc dùng bản dòng lệnh (`drouter`).
+
+## App macOS
+
+Cần macOS 13 trở lên.
+
+**Đóng gói.** Chạy trên máy Mac có Xcode Command Line Tools, Go 1.27 và Node 22. File `.dmg` nằm trong `desktop/bin`.
+
+```sh
+desktop/build/package.sh 0.1.0
+```
+
+**Cài.** Mở file `.dmg`, kéo D-Router vào Applications, rồi mở D-Router từ Applications. Nếu mở thẳng từ `.dmg`, app sẽ đề nghị chuyển vào Applications trước khi kết nối công cụ.
+
+**Bản này chưa có chữ ký của Apple.** Nếu bạn tải file `.dmg` từ nơi khác về, macOS sẽ chặn ở lần mở đầu. Chỉ cho phép nếu bạn tin nguồn của file: mở Cài đặt hệ thống, mục Quyền riêng tư & Bảo mật, kéo xuống phần Bảo mật và bấm "Vẫn mở".
+
+**Dùng.** App hướng dẫn ba bước: thêm API key, kết nối công cụ, gửi thử. Đóng cửa sổ thì D-Router vẫn chạy ở thanh menu. Khi thoát mà còn công cụ đang kết nối, app sẽ hỏi có ngắt kết nối trước không.
 
 ## Chạy thử từ dòng lệnh
 

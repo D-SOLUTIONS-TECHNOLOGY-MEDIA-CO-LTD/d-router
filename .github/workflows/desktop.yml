@@ -1,0 +1,131 @@
+name: desktop
+
+on:
+  push:
+    branches: [main]
+    paths: [desktop/**, internal/**, cmd/**, go.mod, go.sum, .github/workflows/desktop.yml]
+  pull_request:
+    paths: [desktop/**, internal/**, cmd/**, go.mod, go.sum, .github/workflows/desktop.yml]
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/web/package-lock.json
+      - name: The engine does not depend on Wails
+        working-directory: .
+        run: "! go list -m all | grep wails"
+      - run: go vet -tags server ./...
+      - run: go vet -tags purego ./...
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+      - run: go test -tags server ./...
+      - name: The bindings are up to date
+        run: |
+          go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate bindings -ts -i -clean -d web/src/bindings .
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - run: npm ci
+        working-directory: desktop/web
+      - run: npm run check
+        working-directory: desktop/web
+      - run: npm run build
+        working-directory: desktop/web
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/web/package-lock.json
+      - run: build/package.sh 0.0.${{ github.run_number }}
+      - run: build/smoke.sh bin/*.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: D-Router-macos
+          path: desktop/bin/*.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: desktop/bin/smoke
+
+  flow:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run flow
+
+  screens:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run screens -- --trace off
+      - run: npm run preview
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: |
+            desktop/web/test-results/screens
+            desktop/web/dist-preview

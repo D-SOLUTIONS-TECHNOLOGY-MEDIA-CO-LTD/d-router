@@ -96,7 +96,11 @@ func (e *Engine) serve(ln net.Listener) *instance {
 	i := &instance{listener: ln, cancel: cancel, work: work{done: make(chan struct{})}}
 	handler := server.Handler(server.Options{
 		Router: e.router, LocalKey: e.LocalKey, Settings: e.Settings, Paused: e.paused.Load, Log: e.log,
+		OnRefused: e.refused,
 		OnDone: func(tool string, o router.Outcome, d time.Duration) {
+			if tool == ownTool {
+				e.triedWith(o)
+			}
 			// The tool waits for the end of the reply, not for the database.
 			i.work.more()
 			go func() {
@@ -133,6 +137,7 @@ func (e *Engine) serve(ln net.Listener) *instance {
 			e.current = nil
 			e.draining[i] = true
 			e.failures <- err // has room: serve empties it
+			e.changed()
 		}
 		e.mu.Unlock()
 		if unexpected {
@@ -197,6 +202,7 @@ func (e *Engine) replace(i *instance) *instance {
 	defer e.mu.Unlock()
 	old := e.current
 	e.current = i
+	e.changed()
 	if old != nil {
 		e.draining[old] = true
 		old.listener.Close()
