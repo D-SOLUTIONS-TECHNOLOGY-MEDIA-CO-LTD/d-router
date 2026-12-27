@@ -1,7 +1,9 @@
 package toolconfig
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"strings"
@@ -23,6 +25,8 @@ func TestRandomEdits(t *testing.T) {
 			"model", "small_model", "enabled_providers", "provider/other/name", "theme", "agent/x/model",
 		},
 	}
+	addressOf := map[string]string{"claude-code": "env/ANTHROPIC_BASE_URL", "opencode": "provider/d-router/options/baseURL"}
+	credentials := []string{"env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_API_KEY", "provider/d-router/options/apiKey"}
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	for _, c := range toolCases {
@@ -30,48 +34,67 @@ func TestRandomEdits(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 1))
 			for i := range 80 {
 				e := newEnv(t)
-				start := map[string]string{}
+				// want has what the user set and expects back.
+				want := map[string]string{}
 				for _, path := range pools[c.id] {
 					if r.IntN(2) == 0 {
-						start[path] = fmt.Sprintf("user %d", r.IntN(1000))
+						want[path] = fmt.Sprintf("user %d", r.IntN(1000))
 					}
 				}
-				text := render(r, start)
+				text := render(r, want, c.id != "claude-code")
 				e.write(c.file, text)
-				e.connect(c.id)
 
-				want := map[string]string{}
-				for k, v := range start {
-					want[k] = v
-				}
-				// Deleting a key we took out changes nothing we could see, so the value
-				// from before the last connect comes back.
-				aside := map[string]string{}
-				note := func() {
+				parsed := func() document {
 					d, err := parseJSON([]byte(e.read(c.file)))
 					e.ok(err)
-					clear(aside)
-					for path, v := range want {
-						if cur, err := d.Get(strings.Split(path, "/")); err == nil && cur == nil {
-							aside[path] = v
+					return d
+				}
+				at := func(d document, path string) *value {
+					v, err := d.Get(strings.Split(path, "/"))
+					e.ok(err)
+					return v
+				}
+				byUser := func(d document, path string) bool {
+					v := at(d, path)
+					return v != nil && v.Raw == jsonRaw(want[path])
+				}
+				var (
+					old     []string              // files as we connected them
+					saved   = map[string]string{} // want when we last connected
+					aside   = map[string]bool{}   // saved, and not in the file
+					address = map[string]string{} // of each credential, when it was saved
+				)
+				connect := func() {
+					d := parsed()
+					for _, path := range credentials {
+						if byUser(d, path) {
+							address[path] = want[addressOf[c.id]]
 						}
 					}
+					e.ok(e.m.Connect(c.id, Endpoint{Port: 1000 + r.IntN(9), Key: testKey}))
+					old = append(old, e.read(c.file))
+					saved = maps.Clone(want)
+					clear(aside)
+					d = parsed()
+					for path := range want {
+						aside[path] = at(d, path) == nil
+					}
 				}
-				note()
+				connect()
 				edited := false
-				for range r.IntN(3) { // rounds of edits, each maybe followed by another connect
+				for range r.IntN(4) { // rounds of edits, each maybe followed by another connect
 					for range r.IntN(4) {
 						path := pools[c.id][r.IntN(len(pools[c.id]))]
-						d, err := parseJSON([]byte(e.read(c.file)))
-						e.ok(err)
+						d := parsed()
 						edited = true
 						if r.IntN(3) == 0 {
-							cur, err := d.Get(strings.Split(path, "/"))
-							e.ok(err)
+							there := at(d, path) != nil
 							e.ok(d.Delete(strings.Split(path, "/")))
-							if v, ok := aside[path]; ok {
-								want[path] = v
-							} else if cur != nil {
+							// Deleting a key we took out changes nothing we could see, so
+							// the saved value comes back.
+							if aside[path] {
+								want[path] = saved[path]
+							} else if there {
 								delete(want, path)
 							}
 						} else {
@@ -81,12 +104,40 @@ func TestRandomEdits(t *testing.T) {
 						}
 						e.write(c.file, string(d.Bytes()))
 					}
+					restored := r.IntN(4) == 0
+					if restored { // the user puts back a file from an earlier connect
+						edited = true
+						e.write(c.file, old[r.IntN(len(old))])
+						d := parsed()
+						for _, path := range pools[c.id] {
+							v := at(d, path)
+							if v != nil && (strings.HasPrefix(v.Raw, `"user`) || strings.HasPrefix(v.Raw, `"edit`)) {
+								want[path] = strings.Trim(v.Raw, `"`)
+							} else if s, ok := saved[path]; ok && (v != nil || aside[path]) {
+								want[path] = s
+							} else {
+								delete(want, path)
+							}
+						}
+					}
 					if r.IntN(2) == 0 {
-						e.ok(e.m.Connect(c.id, Endpoint{Port: 1000 + r.IntN(9), Key: testKey}))
-						note()
+						connect()
+					} else if restored {
+						break
 					}
 				}
-				e.disconnect(c.id)
+				d := parsed()
+				withheld := false
+				for _, path := range credentials {
+					if _, ok := want[path]; ok && !byUser(d, path) && address[path] != want[addressOf[c.id]] {
+						delete(want, path)
+						withheld = true
+					}
+				}
+				err := e.m.Disconnect(c.id)
+				if withheld != errors.Is(err, ErrCredentialsWithheld) || !withheld && err != nil {
+					t.Fatalf("round %d: withheld %v, got %v", i, withheld, err)
+				}
 				got := e.read(c.file)
 				if !edited && got != text {
 					t.Fatalf("round %d: not restored exactly\n%s\nwant\n%s", i, got, text)
@@ -94,7 +145,7 @@ func TestRandomEdits(t *testing.T) {
 				if flat := flatten(decoded(t, got)); !reflect.DeepEqual(flat, want) {
 					t.Fatalf("round %d: got\n%v\nwant\n%v\nstart\n%s\nend\n%s", i, flat, want, text, got)
 				}
-				if !strings.Contains(got, "/* head */") {
+				if strings.Contains(text, "/* head */") && !strings.Contains(got, "/* head */") {
 					t.Fatalf("round %d: comment lost\n%s", i, got)
 				}
 			}
@@ -102,9 +153,13 @@ func TestRandomEdits(t *testing.T) {
 	}
 }
 
-// render writes a config with random layout.
-func render(r *rand.Rand, flat map[string]string) string {
-	d, _ := parseJSON([]byte([]string{"{/* head */}", "{\n/* head */\n}\n", "{\n    /* head */ \"z\": [\n    ],\n}"}[r.IntN(3)]))
+// render writes a config with random layout, if wanted with a comment.
+func render(r *rand.Rand, flat map[string]string, comment bool) string {
+	starts := []string{"{/* head */}", "{\n/* head */\n}\n", "{\n    /* head */ \"z\": [\n    ],\n}"}
+	if !comment {
+		starts = []string{"{}", "", "{\n    \"z\": [\n    ]\n}"}
+	}
+	d, _ := parseJSON([]byte(starts[r.IntN(3)]))
 	for path, v := range flat {
 		_ = d.Set(strings.Split(path, "/"), value{Raw: jsonRaw(v), Index: r.IntN(3) - 1})
 	}

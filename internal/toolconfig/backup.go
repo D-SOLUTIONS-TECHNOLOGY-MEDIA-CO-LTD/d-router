@@ -1,6 +1,7 @@
 package toolconfig
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -51,8 +52,10 @@ func (k keyState) hash(t *tool, salt []byte, v *value) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (k keyState) holds(t *tool, salt []byte, v *value) bool {
-	return slices.Contains(k.Written, k.hash(t, salt, v))
+// holds reports whether v is a value we wrote for key i.
+func (h header) holds(t *tool, i int, v *value) bool {
+	k := h.Keys[i]
+	return slices.Contains(k.Written, k.hash(t, h.Salt, v))
 }
 
 // record is what is needed to undo Connect.
@@ -313,7 +316,8 @@ func backupNumber(id, name string) int {
 	return n
 }
 
-// saveBackup keeps an encrypted copy of a whole file, and the newest few of them.
+// saveBackup keeps an encrypted copy of a whole file, and the newest few of them. A
+// copy that is equal to the newest one is not stored again.
 func (v *vault) saveBackup(id string, data []byte) error {
 	names, err := v.backups(id)
 	if err != nil {
@@ -321,7 +325,11 @@ func (v *vault) saveBackup(id string, data []byte) error {
 	}
 	n := 1
 	if len(names) > 0 {
-		n = backupNumber(id, names[len(names)-1]) + 1
+		newest := names[len(names)-1]
+		if old, err := v.readBackup(id, newest); err == nil && bytes.Equal(old, data) {
+			return nil
+		}
+		n = backupNumber(id, newest) + 1
 	}
 	b, err := v.seal(id, "backup", data, nil)
 	if err != nil {

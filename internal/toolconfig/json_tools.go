@@ -1,6 +1,7 @@
 package toolconfig
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,7 +20,7 @@ func jsonTools() []tool {
 			id: "claude-code", name: "Claude Code", binary: "claude",
 			binPaths: []string{".local/bin", ".claude/local", ".bun/bin", ".npm-global/bin"},
 			file:     func(m *Manager) string { return filepath.Join(m.home, ".claude", "settings.json") },
-			parse:    parseJSON, decode: decodeJSON,
+			parse:    parseJSON, accepts: standardJSON, decode: decodeJSON,
 			settings: claudeSettings, baseURL: []string{"env", "ANTHROPIC_BASE_URL"},
 		},
 		{
@@ -38,12 +39,12 @@ func claudeSettings(e Endpoint) []setting {
 		// Address and token always go together: with the address alone the tool
 		// would send its own login to us.
 		{path: env("ANTHROPIC_BASE_URL"), raw: jsonRaw(fmt.Sprintf("http://127.0.0.1:%d", e.Port))},
-		{path: env("ANTHROPIC_AUTH_TOKEN"), raw: jsonRaw(e.Key), secret: true},
+		{path: env("ANTHROPIC_AUTH_TOKEN"), raw: jsonRaw(e.Key), secret: true, login: true},
 		{path: env("ANTHROPIC_DEFAULT_OPUS_MODEL"), raw: jsonRaw("main")},
 		{path: env("ANTHROPIC_DEFAULT_SONNET_MODEL"), raw: jsonRaw("main")},
 		{path: env("ANTHROPIC_DEFAULT_FABLE_MODEL"), raw: jsonRaw("main")},
 		{path: env("ANTHROPIC_DEFAULT_HAIKU_MODEL"), raw: jsonRaw("fast")},
-		{path: env("ANTHROPIC_API_KEY"), when: switchedOn},
+		{path: env("ANTHROPIC_API_KEY"), login: true, when: switchedOn},
 	}
 	// Another provider goes before ANTHROPIC_BASE_URL.
 	for _, name := range []string{"BEDROCK", "VERTEX", "FOUNDRY", "MANTLE", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD"} {
@@ -61,6 +62,13 @@ func claudeSettings(e Endpoint) []setting {
 		// A list without our names makes the tool ignore the variables above.
 		setting{path: []string{"availableModels"}, raw: `["main", "fast"]`, when: present},
 	)
+}
+
+// standardJSON reports whether a file that parseJSON can read has no comments and no
+// trailing commas. An empty file is fine, we write a new one.
+func standardJSON(b []byte) bool {
+	b = bytes.TrimPrefix(b, []byte(utf8BOM))
+	return len(bytes.Trim(b, blanks)) == 0 || json.Valid(b)
 }
 
 func present(string) bool { return true }
@@ -105,7 +113,7 @@ func openCodeSettings(e Endpoint) []setting {
 		{path: at("name"), raw: jsonRaw("D-Router")},
 		{path: at("npm"), raw: jsonRaw("@ai-sdk/openai-compatible")},
 		{path: at("options", "baseURL"), raw: jsonRaw(fmt.Sprintf("http://127.0.0.1:%d/v1", e.Port))},
-		{path: at("options", "apiKey"), raw: jsonRaw(e.Key), secret: true},
+		{path: at("options", "apiKey"), raw: jsonRaw(e.Key), secret: true, login: true},
 		{path: at("models", "main", "name"), raw: jsonRaw("main")},
 		{path: at("models", "fast", "name"), raw: jsonRaw("fast")},
 		{path: []string{"model"}, raw: jsonRaw("d-router/main")},

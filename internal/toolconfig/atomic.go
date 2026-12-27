@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"time"
 )
 
 // errChanged means that someone else wrote the file while we were at it.
@@ -83,13 +85,17 @@ func unchanged(target string, was content) error {
 }
 
 // replaceFile writes a new file next to target and renames it, so that readers see
-// the old or the new content. Mode and owner stay; a new file has mode 0600. If was
+// the old or the new content. Mode and owner stay if possible; a new file has mode 0600. If was
 // is given and target is not like that any more, it fails with errChanged. After
 // any error target is as it was.
 func replaceFile(target string, data []byte, was *content, before func(string)) error {
 	dir := filepath.Dir(target)
+	made := missingDirs(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	for _, d := range made {
+		syncDir(filepath.Dir(d))
 	}
 	f, err := os.CreateTemp(dir, ".drouter-*") // created with mode 0600
 	if err != nil {
@@ -101,8 +107,11 @@ func replaceFile(target string, data []byte, was *content, before func(string)) 
 		return err
 	}
 	if fi, err := os.Lstat(target); err == nil {
-		keepOwner(f, fi)
-		if err := f.Chmod(fi.Mode().Perm()); err != nil {
+		mode := fi.Mode().Perm()
+		if !keepGroup(f, fi) {
+			mode = commonMode(mode)
+		}
+		if err := f.Chmod(mode); err != nil {
 			return err
 		}
 	}
@@ -122,6 +131,28 @@ func replaceFile(target string, data []byte, was *content, before func(string)) 
 	}
 	syncDir(dir)
 	return nil
+}
+
+// commonMode is the mode for a file that got another group: neither that group nor
+// everybody else gets more than both the old group and everybody else had.
+func commonMode(mode fs.FileMode) fs.FileMode {
+	both := mode >> 3 & mode & 0o7
+	return mode&0o700 | both<<3 | both
+}
+
+var tempName = regexp.MustCompile(`^\.drouter-\d+$`) // as replaceFile makes them
+
+// removeStale deletes temporary files that a crash left in dir.
+func removeStale(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !tempName.MatchString(e.Name()) || !e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > time.Minute {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // syncDir makes a rename durable. Not every file system can, and the rename has

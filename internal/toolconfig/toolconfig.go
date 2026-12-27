@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,11 +30,18 @@ var (
 	ErrUnparsable = errors.New("configuration file cannot be parsed")
 	// ErrUnknownTool is returned for a tool ID that is not supported.
 	ErrUnknownTool = errors.New("unknown tool")
-	// ErrOriginalsLost is returned when the saved originals cannot be decrypted.
-	// From Disconnect it means that our values were removed from the file, but the
-	// previous ones could not be put back. From Connect it means that nothing was
-	// changed, and that Disconnect has to be called first.
+	// ErrIgnoredByTool is a kind of ErrUnparsable: the tool itself does not read a
+	// file like this, so connecting it would have no effect.
+	ErrIgnoredByTool = fmt.Errorf("%w: the tool ignores a file with comments or trailing commas, remove them first", ErrUnparsable)
+	// ErrOriginalsLost is returned when the saved originals are gone or cannot be
+	// decrypted. From Disconnect it means that our values were removed from the
+	// file, but the previous ones could not be put back. From Connect it means that
+	// nothing was changed, and that Disconnect has to be called first.
 	ErrOriginalsLost = errors.New("the original settings could not be restored")
+	// ErrCredentialsWithheld is returned by Disconnect when everything is done, but
+	// saved credentials were not put back, because the file now has another address
+	// than the one they belong to.
+	ErrCredentialsWithheld = errors.New("the previous credentials were not restored, because the address was changed")
 )
 
 // Endpoint is where tools reach D-Router.
@@ -52,7 +58,7 @@ type Change struct{ Path, Before, After string }
 type ToolStatus struct {
 	ID, Name, File string
 	Installed      bool // the program or its configuration directory was found
-	Connected      bool // we connected it and it still points to us
+	Connected      bool // it points to us
 	UserModified   bool // we connected it and one of our keys was changed since
 }
 
@@ -78,6 +84,8 @@ type value struct {
 	Raw   string
 	Index int    // position in its container, negative for the end
 	Lead  string // comments in front of it, which stay when it is deleted
+	// Address is set for the original of a credential: the address it belongs to.
+	Address *string
 }
 
 // setting is one key that connecting changes.
@@ -85,6 +93,7 @@ type setting struct {
 	path   []string
 	raw    string                // the value we write, empty to take the key out
 	secret bool                  // raw is the local key
+	login  bool                  // a credential for the address in baseURL
 	when   func(raw string) bool // if set, only a present value it accepts is changed
 }
 
@@ -95,6 +104,7 @@ type tool struct {
 	// file returns the file to edit.
 	file     func(m *Manager) string
 	parse    func([]byte) (document, error)
+	accepts  func([]byte) bool // if set, whether the tool reads a file that we can parse
 	decode   func(raw string) (any, error)
 	settings func(Endpoint) []setting
 	baseURL  []string // the key that makes the tool use us
@@ -145,12 +155,13 @@ func (m *Manager) Status() []ToolStatus {
 	for i := range m.tools {
 		t := &m.tools[i]
 		s := ToolStatus{ID: t.id, Name: t.name, File: t.file(m), Installed: m.installed(t)}
-		if h, exists := m.vault.readHeader(t.id); exists {
-			if h.File != "" {
-				s.File = h.File
-			}
-			s.Connected, s.UserModified = t.inspect(s.File, h)
+		h, exists := m.vault.readHeader(t.id)
+		if h.File != "" {
+			s.File = h.File
 		}
+		var changed bool
+		s.Connected, changed = t.inspect(s.File, h)
+		s.UserModified = exists && changed
 		all = append(all, s)
 	}
 	return all
@@ -161,17 +172,21 @@ func (t *tool) inspect(path string, h header) (connected, modified bool) {
 	if err != nil {
 		return false, true
 	}
-	doc, err := t.parseFile(path, cur)
+	doc, err := t.parseUsable(path, cur)
 	if err != nil {
 		return false, true
 	}
-	for _, k := range h.Keys {
+	rec := &record{header: h}
+	marks, err := t.leftovers(doc, rec)
+	if err != nil {
+		return false, true
+	}
+	connected = containsPath(marks, t.baseURL)
+	for i, k := range h.Keys {
 		v, err := doc.Get(k.Path)
-		ours := err == nil && k.holds(t, h.Salt, v)
+		ours := err == nil && rec.holds(t, i, v)
 		modified = modified || !ours
-		if ours && slices.Equal(k.Path, t.baseURL) {
-			connected = true
-		}
+		connected = connected || ours && slices.Equal(k.Path, t.baseURL)
 	}
 	return connected, modified || len(h.Keys) == 0
 }
@@ -218,6 +233,15 @@ func (t *tool) parseFile(path string, c content) (document, error) {
 	return doc, nil
 }
 
+// parseUsable also makes sure that the tool will read the file.
+func (t *tool) parseUsable(path string, c content) (document, error) {
+	doc, err := t.parseFile(path, c)
+	if err == nil && t.accepts != nil && !t.accepts(c.data) {
+		return nil, fmt.Errorf("%w: %s", ErrIgnoredByTool, path)
+	}
+	return doc, err
+}
+
 func (t *tool) plan(path string, doc document, e Endpoint) ([]step, error) {
 	var steps []step
 	for _, s := range t.settings(e) {
@@ -249,7 +273,7 @@ func (m *Manager) Preview(id string, e Endpoint) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := t.parseFile(path, cur)
+	doc, err := t.parseUsable(path, cur)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +319,7 @@ func (m *Manager) Connect(id string, e Endpoint) error {
 }
 
 // Disconnect puts back what Connect changed. Keys the user changed since then stay
-// as they are. A tool that is not connected is left alone.
+// as they are. A tool that does not point to us is left alone.
 func (m *Manager) Disconnect(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -334,7 +358,8 @@ func (m *Manager) connect(t *tool, e Endpoint) error {
 	if err != nil {
 		return err
 	}
-	doc, err := t.parseFile(path, cur)
+	m.sweep(target)
+	doc, err := t.parseUsable(path, cur)
 	if err != nil {
 		return err
 	}
@@ -395,21 +420,20 @@ func (m *Manager) connect(t *tool, e Endpoint) error {
 // newRecord describes the file as it is, before the steps are done.
 func (t *tool) newRecord(prior *record, path string, doc document, steps []step, cur content) (*record, error) {
 	rec := &record{header: header{File: path, Salt: newSalt()}, MadeFile: !cur.exists}
-	var leftovers [][]string
-	if prior == nil {
-		// Values we wrote may be there without a record, if the data directory was
-		// deleted. They must not become the originals.
-		var err error
-		if leftovers, err = t.leftovers(doc, false); err != nil {
-			return nil, err
-		}
+	// Values we wrote may be there without being in the record: the file is an older
+	// copy, or the data directory was deleted. They must not become the originals.
+	marks, err := t.leftovers(doc, prior)
+	if err != nil {
+		return nil, err
 	}
-	oursPresent := len(leftovers) > 0
+	oursPresent := len(marks) > 0
+	var taken []int // credentials that are saved for the first time
 	done := map[string]bool{}
 	for _, s := range steps {
 		done[pathID(s.path)] = true
 		i := prior.find(s.path)
-		ours := i >= 0 && prior.Keys[i].holds(t, prior.Salt, s.cur)
+		marked := containsPath(marks, s.path)
+		ours := i >= 0 && (marked || prior.holds(t, i, s.cur))
 		if !s.apply && !ours {
 			continue
 		}
@@ -419,7 +443,7 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 			k.Written = append(k.Written, k.hash(t, rec.Salt, s.cur))
 			orig = prior.Originals[i]
 			oursPresent = oursPresent || s.cur != nil
-		} else if containsPath(leftovers, s.path) {
+		} else if marked {
 			k.Written = append(k.Written, k.hash(t, rec.Salt, s.cur))
 			orig = nil
 			for n := 1; n < len(s.path); n++ {
@@ -431,6 +455,9 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 			target = &value{Raw: s.target}
 		}
 		k.Written = append(k.Written, k.hash(t, rec.Salt, target))
+		if s.login && !ours && orig != nil {
+			taken = append(taken, len(rec.Keys))
+		}
 		rec.add(k, orig)
 		if s.target != "" {
 			for n := 1; n < len(s.path); n++ {
@@ -442,6 +469,14 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 					rec.addMade(s.path[:n])
 				}
 			}
+		}
+	}
+	if i := rec.find(t.baseURL); i >= 0 {
+		address := t.address(rec.Originals[i])
+		for _, n := range taken {
+			orig := *rec.Originals[n]
+			orig.Address = &address
+			rec.Originals[n] = &orig
 		}
 	}
 	if prior == nil {
@@ -459,7 +494,7 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 		if err != nil {
 			return nil, err
 		}
-		if k.holds(t, prior.Salt, v) {
+		if prior.holds(t, i, v) {
 			rec.add(keyState{Path: k.Path, Written: []string{k.hash(t, rec.Salt, v)}}, prior.Originals[i])
 			oursPresent = oursPresent || v != nil
 		}
@@ -497,16 +532,17 @@ func (t *tool) verify(out []byte, steps []step) error {
 
 func (m *Manager) disconnect(t *tool) error {
 	rec, err := m.vault.load(t.id)
-	if errors.Is(err, ErrOriginalsLost) {
-		return m.disconnectWithoutRecord(t, err)
+	if errors.Is(err, ErrOriginalsLost) || err == nil && rec == nil {
+		return m.disconnectWithoutOriginals(t)
 	}
-	if err != nil || rec == nil {
+	if err != nil {
 		return err
 	}
 	target, cur, err := open(rec.File)
 	if err != nil {
 		return err
 	}
+	m.sweep(target)
 	if !cur.exists || rec.isSnapshot(cur) {
 		if !cur.exists {
 			removeDirs(rec.Dirs)
@@ -529,7 +565,8 @@ func (m *Manager) disconnect(t *tool) error {
 	if err != nil {
 		return err
 	}
-	if err := t.restore(doc, rec); err != nil {
+	withheld, err := t.restore(doc, rec)
+	if err != nil {
 		return fmt.Errorf("%w: %s", err, rec.File)
 	}
 	if err := m.vault.saveBackup(t.id, cur.data); err != nil {
@@ -544,11 +581,35 @@ func (m *Manager) disconnect(t *tool) error {
 	if err := m.writeEdited(t, target, doc, cur); err != nil {
 		return err
 	}
-	return m.vault.remove(t.id)
+	if err := m.vault.remove(t.id); err != nil {
+		return err
+	}
+	if withheld {
+		return fmt.Errorf("%w: %s", ErrCredentialsWithheld, rec.File)
+	}
+	return nil
 }
 
-// restore puts back the original of every key that still holds our value.
-func (t *tool) restore(doc document, rec *record) error {
+// restore puts back the original of every key that still holds our value. withheld
+// reports credentials that were left out: they must not get to another address than
+// the one they were next to.
+func (t *tool) restore(doc document, rec *record) (withheld bool, err error) {
+	marks, err := t.leftovers(doc, rec)
+	if err != nil {
+		return false, err
+	}
+	ours := func(i int, cur *value) bool {
+		return rec.holds(t, i, cur) || containsPath(marks, rec.Keys[i].Path)
+	}
+	url, err := doc.Get(t.baseURL)
+	if err != nil {
+		return false, err
+	}
+	if i := rec.find(t.baseURL); i >= 0 && ours(i, url) {
+		url = rec.Originals[i]
+	}
+	address := t.address(url)
+
 	type back struct {
 		path []string
 		v    value
@@ -557,12 +618,16 @@ func (t *tool) restore(doc document, rec *record) error {
 	for i, k := range rec.Keys {
 		cur, err := doc.Get(k.Path)
 		if err != nil {
-			return err
+			return false, err
+		}
+		if !ours(i, cur) {
+			continue
 		}
 		orig := rec.Originals[i]
+		if orig != nil && orig.Address != nil && *orig.Address != address {
+			withheld, orig = true, nil
+		}
 		switch {
-		case !k.holds(t, rec.Salt, cur):
-			continue
 		case orig == nil:
 			err = doc.Delete(k.Path)
 		case cur != nil:
@@ -571,7 +636,14 @@ func (t *tool) restore(doc document, rec *record) error {
 			moved = append(moved, back{k.Path, *orig})
 		}
 		if err != nil {
-			return err
+			return false, err
+		}
+	}
+	for _, p := range marks {
+		if rec.find(p) < 0 {
+			if err := doc.Delete(p); err != nil {
+				return false, err
+			}
 		}
 	}
 	// With our additions gone, the positions of the originals are right again if
@@ -579,10 +651,10 @@ func (t *tool) restore(doc document, rec *record) error {
 	slices.SortStableFunc(moved, func(a, b back) int { return a.v.Index - b.v.Index })
 	for _, b := range moved {
 		if err := doc.Set(b.path, b.v); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return pruneEmpty(doc, rec.Made)
+	return withheld, pruneEmpty(doc, rec.Made)
 }
 
 // pruneEmpty deletes the containers at paths that hold nothing, the inner ones first.
@@ -601,25 +673,41 @@ func pruneEmpty(doc document, paths [][]string) error {
 	return nil
 }
 
-// disconnectWithoutRecord takes out what is recognisably ours. lost is the reason
-// and the result.
-func (m *Manager) disconnectWithoutRecord(t *tool, lost error) error {
+// disconnectWithoutOriginals takes out what is ours when there is no record or it
+// cannot be decrypted.
+func (m *Manager) disconnectWithoutOriginals(t *tool) error {
 	path := t.file(m)
-	if h, _ := m.vault.readHeader(t.id); h.File != "" {
+	h, exists := m.vault.readHeader(t.id)
+	if h.File != "" {
 		path = h.File
 	}
 	target, cur, err := open(path)
 	if err != nil {
 		return err
 	}
+	m.sweep(target)
+	if !exists && !cur.exists {
+		return nil
+	}
 	if cur.exists {
 		doc, err := t.parseFile(path, cur)
 		if err != nil {
+			if !exists && !localKeyInText.Match(cur.data) {
+				return nil // a broken file that has nothing to do with us
+			}
 			return err
 		}
-		ours, err := t.leftovers(doc, true)
+		ours, err := t.oursByHeader(doc, h)
 		if err != nil {
 			return fmt.Errorf("%w: %s", err, path)
+		}
+		if !exists {
+			if len(ours) == 0 {
+				return nil
+			}
+			if err := m.vault.saveBackup(t.id, cur.data); err != nil {
+				return err
+			}
 		}
 		var containers [][]string
 		for _, p := range ours {
@@ -639,54 +727,65 @@ func (m *Manager) disconnectWithoutRecord(t *tool, lost error) error {
 			return err
 		}
 	}
-	return errors.Join(lost, m.vault.remove(t.id))
+	return errors.Join(ErrOriginalsLost, m.vault.remove(t.id))
 }
 
-var (
-	localURL = regexp.MustCompile(`^http://127\.0\.0\.1:\d{1,5}(/v1)?$`)
-	localKey = regexp.MustCompile(`^dr-[0-9a-f]{64}$`) // see secrets.EnsureLocalKey
-)
-
-// leftovers returns the keys that look like we wrote them. connected says that a
-// record exists, so that a local address must be ours. Without one, only the form
-// of the local key tells us from another local gateway.
-func (t *tool) leftovers(doc document, connected bool) ([][]string, error) {
-	var ours [][]string
-	urlIsOurs, keyIsOurs := false, false
-	settings := t.settings(Endpoint{Port: 1, Key: "x"})
-	text := func(path []string) (string, error) {
-		v, err := doc.Get(path)
-		if err != nil || v == nil {
-			return "", err
-		}
-		x, _ := t.decode(v.Raw)
-		s, _ := x.(string)
-		return s, nil
+// oursByHeader returns the keys in doc that hold our values, going by the hashes of
+// a header, which may be empty.
+func (t *tool) oursByHeader(doc document, h header) ([][]string, error) {
+	rec := &record{header: h}
+	ours, err := t.leftovers(doc, rec)
+	if err != nil {
+		return nil, err
 	}
-	for _, s := range settings {
-		v, err := text(s.path)
+	for i, k := range h.Keys {
+		v, err := doc.Get(k.Path)
 		if err != nil {
 			return nil, err
 		}
-		if slices.Equal(s.path, t.baseURL) {
-			urlIsOurs = localURL.MatchString(v)
-		} else if s.secret {
-			keyIsOurs = localKey.MatchString(v)
+		if v != nil && rec.holds(t, i, v) && !containsPath(ours, k.Path) {
+			ours = append(ours, k.Path)
 		}
 	}
-	if !connected && !keyIsOurs {
+	return ours, nil
+}
+
+var (
+	localURL       = regexp.MustCompile(`^http://127\.0\.0\.1:\d{1,5}(/v1)?$`)
+	localKey       = regexp.MustCompile(`^dr-[0-9a-f]{64}$`) // see secrets.EnsureLocalKey
+	localKeyInText = regexp.MustCompile(`dr-[0-9a-f]{64}`)
+)
+
+// leftovers returns the keys that hold a value D-Router wrote at some time, maybe
+// on another port or from another data directory. Only the token proves it: it is in
+// the record (which may be nil) or has the form of a local key. Next to any other
+// token, a local address is the user's own gateway.
+func (t *tool) leftovers(doc document, rec *record) ([][]string, error) {
+	settings := t.settings(Endpoint{Port: 1, Key: "x"})
+	proven := false
+	for _, s := range settings {
+		if !s.secret {
+			continue
+		}
+		cur, err := doc.Get(s.path)
+		if err != nil {
+			return nil, err
+		}
+		i := rec.find(s.path)
+		proven = cur != nil && (localKey.MatchString(t.text(cur)) || i >= 0 && rec.holds(t, i, cur))
+	}
+	if !proven {
 		return nil, nil
 	}
+	var ours [][]string
 	for _, s := range settings {
 		cur, err := doc.Get(s.path)
 		if err != nil {
 			return nil, err
 		}
-		is := s.raw != "" && t.same(cur, s.raw)
+		is := s.secret || s.raw != "" && t.same(cur, s.raw)
 		if slices.Equal(s.path, t.baseURL) {
-			is = urlIsOurs
-		} else if s.secret {
-			is = cur != nil && (keyIsOurs || urlIsOurs)
+			is = localURL.MatchString(t.text(cur))
 		}
 		if is {
 			ours = append(ours, s.path)
@@ -694,6 +793,19 @@ func (t *tool) leftovers(doc document, connected bool) ([][]string, error) {
 	}
 	return ours, nil
 }
+
+// text returns a string value, or "" for anything else.
+func (t *tool) text(v *value) string {
+	if v == nil {
+		return ""
+	}
+	x, _ := t.decode(v.Raw)
+	s, _ := x.(string)
+	return s
+}
+
+// address is the form in which addresses are compared.
+func (t *tool) address(url *value) string { return strings.TrimRight(t.text(url), "/") }
 
 // writeEdited writes doc unless nothing changed.
 func (m *Manager) writeEdited(t *tool, target string, doc document, cur content) error {
@@ -705,6 +817,12 @@ func (m *Manager) writeEdited(t *tool, target string, doc document, cur content)
 		return err
 	}
 	return m.write(target, out, cur)
+}
+
+// sweep removes what a crash left behind, next to a tool's file and in our data.
+func (m *Manager) sweep(target string) {
+	removeStale(filepath.Dir(target))
+	removeStale(m.vault.dir)
 }
 
 func (m *Manager) write(target string, data []byte, was content) error {
@@ -748,7 +866,12 @@ func (t *tool) same(v *value, raw string) bool {
 	return t.canon(v.Raw) == t.canon(raw)
 }
 
-var secretName = regexp.MustCompile(`(?i)token|key|secret|password|helper|authorization|credential|cookie`)
+var (
+	secretName = regexp.MustCompile(`(?i)token|key|secret|password|helper|authorization|credential|cookie`)
+	headerName = regexp.MustCompile(`(?i)headers$`)
+	urlUser    = regexp.MustCompile(`://\S*@`)
+	urlQuery   = regexp.MustCompile(`\?[^#\s]*`)
+)
 
 // display returns a value for people. Strings come without quotes.
 func display(name, raw string, decode func(string) (any, error)) string {
@@ -773,11 +896,11 @@ func display(name, raw string, decode func(string) (any, error)) string {
 }
 
 func mask(name string, v any) any {
+	if headerName.MatchString(name) {
+		return maskAll(v)
+	}
 	if secretName.MatchString(name) {
-		if s, ok := v.(string); ok && len(s) >= 12 {
-			return "****" + s[len(s)-4:]
-		}
-		return "****"
+		return maskText(v)
 	}
 	switch v := v.(type) {
 	case map[string]any:
@@ -793,9 +916,52 @@ func mask(name string, v any) any {
 		}
 		return out
 	case string:
-		if u, err := url.Parse(v); err == nil && u.User != nil {
-			return u.Redacted()
-		}
+		return maskURL(v)
 	}
 	return v
+}
+
+func maskText(v any) string {
+	if s, ok := v.(string); ok && len(s) >= 12 {
+		return "****" + s[len(s)-4:]
+	}
+	return "****"
+}
+
+// maskAll masks every value in v and keeps the names.
+func maskAll(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, child := range v {
+			out[k] = maskAll(child)
+		}
+		return out
+	case []any:
+		out := []any{}
+		for _, child := range v {
+			out = append(out, maskAll(child))
+		}
+		return out
+	}
+	return maskText(v)
+}
+
+// maskURL hides the login and the query values of addresses in s.
+func maskURL(s string) string {
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	s = urlUser.ReplaceAllString(s, "://****@")
+	return urlQuery.ReplaceAllStringFunc(s, func(q string) string {
+		parts := strings.Split(q[1:], "&")
+		for i, p := range parts {
+			if name, _, ok := strings.Cut(p, "="); ok {
+				parts[i] = name + "=****"
+			} else if p != "" {
+				parts[i] = "****"
+			}
+		}
+		return "?" + strings.Join(parts, "&")
+	})
 }

@@ -31,12 +31,10 @@ var toolCases = []toolCase{
 	{
 		id: "claude-code", file: claudeFile,
 		existing: `{
-  // my settings
   "permissions": {"allow": ["Bash(ls:*)"]},
   "env": {
-    "FOO": "bar", // keep me
+    "FOO": "bar",
     "ANTHROPIC_BASE_URL": "https://gateway.example",
-    // from the console
     "ANTHROPIC_API_KEY": "` + userKey + `",
     "CLAUDE_CODE_USE_BEDROCK": "1"
   },
@@ -129,7 +127,7 @@ func TestConnectWritesValues(t *testing.T) {
 		e.has(c.file, c.want)
 		got := e.read(c.file)
 		for _, comment := range []string{"// my settings", "// keep me"} {
-			if !strings.Contains(got, comment) {
+			if strings.Contains(c.existing, comment) && !strings.Contains(got, comment) {
 				e.Errorf("%s is lost:\n%s", comment, got)
 			}
 		}
@@ -206,8 +204,14 @@ func TestChangedKeyStays(t *testing.T) {
 		if s := e.status(c.id); s.Connected || !s.UserModified {
 			e.Errorf("status %+v", s)
 		}
-		e.disconnect(c.id)
+		err := e.m.Disconnect(c.id)
+		if hadKey := c.id == "claude-code"; hadKey != errors.Is(err, ErrCredentialsWithheld) || !hadKey && err != nil {
+			e.Errorf("got %v", err)
+		}
 		got := e.read(c.file)
+		if strings.Contains(got, "ANTHROPIC_API_KEY") {
+			e.Error("the key is next to another address")
+		}
 		if !strings.Contains(got, "https://mine.example") || strings.Contains(got, testKey) || strings.Contains(got, "gateway.example") {
 			e.Errorf("got %s", got)
 		}
@@ -254,9 +258,12 @@ func TestReconnectAfterUserChange(t *testing.T) {
 	e.edit(claudeFile, `"zoom"`, `"model": "model-new", "zoom"`)
 	e.connect("claude-code")
 	e.has(claudeFile, map[string]any{"env/ANTHROPIC_BASE_URL": "http://127.0.0.1:20777", "env/CLAUDE_CODE_USE_VERTEX": nil, "model": nil})
-	e.disconnect("claude-code")
+	// The key belongs to the first address, not to the second.
+	if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
 	e.has(claudeFile, map[string]any{
-		"env/ANTHROPIC_BASE_URL": "https://second.example", "env/ANTHROPIC_API_KEY": userKey, "model": "model-new",
+		"env/ANTHROPIC_BASE_URL": "https://second.example", "env/ANTHROPIC_API_KEY": nil, "model": "model-new",
 		"env/ANTHROPIC_AUTH_TOKEN": nil, "env/FOO": "bar", "env/CLAUDE_CODE_USE_BEDROCK": "1",
 	})
 	if v := get(t, e.read(claudeFile), "env/CLAUDE_CODE_USE_VERTEX"); fmt.Sprint(v) != "1" {
@@ -462,8 +469,11 @@ func TestMasking(t *testing.T) {
 		{"apiKeyHelper", `"cat /very/long/path"`, "****path"},
 		{"model", `"abcdefgh1234"`, "abcdefgh1234"},
 		{"headers", `{"Authorization": "Bearer 0123456789"}`, `{"Authorization":"****6789"}`},
+		{"headers", `{"X-Org": "acme", "X-N": [1]}`, `{"X-N":["****"],"X-Org":"****"}`},
+		{"baseURL", `"https://host/v1?sig=abc&v=2&raw#top"`, "https://host/v1?sig=****&v=****&****#top"},
+		{"model", `"vendor/a?b=c"`, "vendor/a?b=c"},
 		{"list", `["a", "b"]`, `["a","b"]`},
-		{"baseURL", `"https://me:hunter2@host/v1"`, "https://me:xxxxx@host/v1"},
+		{"baseURL", `"https://me:hunter2@host/v1"`, "https://****@host/v1"},
 		{"x", ``, ""},
 	} {
 		if got := display(c[0], c[1], decodeJSON); got != c[2] {
@@ -532,9 +542,8 @@ func TestOrderIsRestored(t *testing.T) {
   "model": "model-x",
   "env": {
     "CLAUDE_CODE_USE_VERTEX": "1",
-    "ANTHROPIC_MODEL": "model-y", // why
+    "ANTHROPIC_MODEL": "model-y",
     "B": "2",
-    // the key
     "ANTHROPIC_API_KEY": "k",
     "CLAUDE_CODE_USE_BEDROCK": "1",
     "C": "3"
@@ -547,14 +556,14 @@ func TestOrderIsRestored(t *testing.T) {
 	e.disconnect("claude-code")
 	got := e.read(claudeFile)
 	last := -1
-	for _, key := range []string{`"a": 2`, `"model"`, "VERTEX", "ANTHROPIC_MODEL", `"B"`, "// the key", "API_KEY", "BEDROCK", `"C"`} {
+	for _, key := range []string{`"a": 2`, `"model"`, "VERTEX", "ANTHROPIC_MODEL", `"B"`, "API_KEY", "BEDROCK", `"C"`} {
 		i := strings.Index(got, key)
 		if i <= last {
 			t.Errorf("%s is out of order", key)
 		}
 		last = i
 	}
-	if t.Failed() || !strings.Contains(got, "// why") {
+	if t.Failed() {
 		t.Errorf("got\n%s", got)
 	}
 }
