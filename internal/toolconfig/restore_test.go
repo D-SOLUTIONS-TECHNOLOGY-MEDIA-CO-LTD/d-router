@@ -153,7 +153,7 @@ func TestDataDirectoryDeleted(t *testing.T) {
 		// A broken file is an error only if our key is in it.
 		e.write(c.file, "{")
 		e.disconnect(c.id)
-		e.write(c.file, connected[:len(connected)-3])
+		e.write(c.file, connected+"{")
 		if err := e.m.Disconnect(c.id); !errors.Is(err, ErrUnparsable) {
 			e.Errorf("got %v", err)
 		}
@@ -286,6 +286,7 @@ func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
 		{"list", "claude-code", claudeFile, `{"availableModels": ["sonnet"], "a": 1}`, other, true},
 		{"no file", "claude-code", claudeFile, "", other, false},
 		{"opencode", "opencode", openFileC, toolCases[1].existing, other, true},
+		{"codex", "codex", codexPath, toolCases[2].existing, other, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -316,10 +317,10 @@ func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
 				}
 				want, got := map[string]any{}, map[string]any{}
 				if c.start != "" {
-					want = decoded(t, c.start).(map[string]any)
+					want = decodedAs(t, c.file, c.start).(map[string]any)
 				}
 				if _, err := os.Stat(e.path(c.file)); err == nil {
-					got = decoded(t, e.read(c.file)).(map[string]any)
+					got = decodedAs(t, c.file, e.read(c.file)).(map[string]any)
 				}
 				if c.mayLose && len(lost) > 0 {
 					for _, list := range []string{"availableModels", "enabled_providers"} {

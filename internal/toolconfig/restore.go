@@ -42,6 +42,9 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 			orig = prior.Originals[i]
 			if st.foreign && slices.Equal(s.path, t.baseURL) {
 				orig = nil
+				if t.keepAddress {
+					orig = s.cur // what the user added is next to this one
+				}
 			}
 			oursPresent = oursPresent || s.cur != nil
 		} else if marked {
@@ -148,8 +151,10 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 		return n, err
 	}
 	if i := rec.find(t.baseURL); i >= 0 && ours(i, url) {
-		url = rec.Originals[i]
-		if st.foreign {
+		switch {
+		case !st.foreign:
+			url = rec.Originals[i]
+		case !t.keepAddress:
 			url = nil
 		}
 	}
@@ -159,8 +164,12 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 		path []string
 		v    value
 	}
-	var moved []back
-	for i, k := range rec.Keys {
+	var moved, needed []back
+	for i := range rec.Keys {
+		if t.reverse {
+			i = len(rec.Keys) - 1 - i
+		}
+		k := rec.Keys[i]
 		cur, err := doc.Get(k.Path)
 		if err != nil {
 			return n, err
@@ -171,6 +180,9 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 		removed = removed || cur != nil
 		orig := rec.Originals[i]
 		if st.foreign && slices.Equal(k.Path, t.baseURL) {
+			if t.keepAddress {
+				continue
+			}
 			orig = nil
 		}
 		if orig != nil && orig.Address != nil && *orig.Address != address {
@@ -178,7 +190,12 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 		}
 		switch {
 		case orig == nil:
-			err = doc.Delete(k.Path)
+			if cur != nil && t.isNeeded(k.Path) {
+				needed = append(needed, back{k.Path, *cur})
+			}
+			if err = doc.Delete(k.Path); err == nil && t.reverse {
+				err = pruneEmpty(doc, parents(rec.Made, k.Path))
+			}
 		case cur != nil:
 			err = doc.Set(k.Path, *orig)
 		default:
@@ -200,6 +217,11 @@ func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 	slices.SortStableFunc(moved, func(a, b back) int { return a.v.Index - b.v.Index })
 	for _, b := range moved {
 		if err := doc.Set(b.path, b.v); err != nil {
+			return n, err
+		}
+	}
+	for _, b := range needed {
+		if err := t.keepNeeded(doc, b.path, b.v); err != nil {
 			return n, err
 		}
 	}
@@ -245,7 +267,7 @@ func (t *tool) compare(doc document, rec *record, marks [][]string) (st state, e
 		if err != nil {
 			return st, err
 		}
-		if cur == nil || s.when != nil && !s.when(cur.Raw) || containsPath(marks, s.path) {
+		if cur == nil || !s.changes(doc, cur) || containsPath(marks, s.path) {
 			continue
 		}
 		if i := rec.find(s.path); i >= 0 {
@@ -280,6 +302,35 @@ func (t *tool) compare(doc document, rec *record, marks [][]string) (st state, e
 	st.gone = absent && !replaced
 	st.withheld = st.withheld || absent && replaced && originals
 	return st, nil
+}
+
+func (t *tool) isNeeded(path []string) bool {
+	return slices.ContainsFunc(t.settings(Endpoint{Port: 1, Key: "x"}), func(s setting) bool {
+		return s.needed && slices.Equal(s.path, path)
+	})
+}
+
+// keepNeeded puts our value back that was deleted at path, if its container stays.
+func (t *tool) keepNeeded(doc document, path []string, v value) error {
+	container := path[:len(path)-1]
+	left, err := doc.Get(container)
+	if err != nil || left == nil {
+		return err
+	}
+	if empty, err := doc.Empty(container); err != nil || empty {
+		return err
+	}
+	return doc.Set(path, v)
+}
+
+// parents returns those of paths that lead to path.
+func parents(paths [][]string, path []string) (some [][]string) {
+	for _, p := range paths {
+		if len(p) < len(path) && slices.Equal(p, path[:len(p)]) {
+			some = append(some, p)
+		}
+	}
+	return some
 }
 
 // pruneEmpty deletes the containers at paths that hold nothing, the inner ones first.
@@ -334,25 +385,60 @@ func (m *Manager) disconnectWithoutOriginals(t *tool) error {
 				return err
 			}
 		}
-		var containers [][]string
-		for _, p := range ours {
-			if err := doc.Delete(p); err != nil {
-				return err
-			}
-			for n := 1; n < len(p); n++ {
-				if !containsPath(containers, p[:n]) {
-					containers = append(containers, p[:n])
-				}
-			}
-		}
-		if err := pruneEmpty(doc, containers); err != nil {
-			return err
+		if err := t.takeOut(doc, ours); err != nil {
+			return fmt.Errorf("%w: %s", err, path)
 		}
 		if err := m.writeEdited(t, target, doc, cur); err != nil {
 			return err
 		}
 	}
 	return errors.Join(ErrOriginalsLost, m.vault.remove(t.id))
+}
+
+// takeOut deletes the keys that are ours and the containers that are empty then.
+func (t *tool) takeOut(doc document, ours [][]string) error {
+	if t.keepAddress {
+		st, err := t.compare(doc, &record{}, ours)
+		if err != nil {
+			return err
+		}
+		if st.foreign {
+			ours = slices.DeleteFunc(ours, func(p []string) bool { return slices.Equal(p, t.baseURL) })
+		}
+	}
+	if t.reverse {
+		slices.Reverse(ours)
+	}
+	needed := map[string]value{}
+	var containers [][]string
+	for _, p := range ours {
+		if cur, err := doc.Get(p); err != nil {
+			return err
+		} else if cur != nil && t.isNeeded(p) {
+			needed[pathID(p)] = *cur
+		}
+		if err := doc.Delete(p); err != nil {
+			return err
+		}
+		for n := 1; n < len(p); n++ {
+			if !containsPath(containers, p[:n]) {
+				containers = append(containers, p[:n])
+			}
+		}
+		if t.reverse {
+			if err := pruneEmpty(doc, parents(containers, p)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, p := range ours {
+		if v, ok := needed[pathID(p)]; ok {
+			if err := t.keepNeeded(doc, p, v); err != nil {
+				return err
+			}
+		}
+	}
+	return pruneEmpty(doc, containers)
 }
 
 // oursByHeader returns the keys in doc that hold our values, going by the hashes of

@@ -330,7 +330,7 @@ func TestConnectOverLeftovers(t *testing.T) {
 		e.disconnect(c.id) // said once
 		b, err := os.ReadFile(file)
 		e.ok(err)
-		if got := decoded(e.T, string(b)); fmt.Sprint(got) != "map[]" {
+		if got := decodedAs(e.T, file, string(b)); fmt.Sprint(got) != "map[]" {
 			e.Errorf("got %s", b)
 		}
 	})

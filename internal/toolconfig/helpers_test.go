@@ -120,7 +120,10 @@ func (e *env) equal(rel, want string) {
 // get returns the decoded value at a dotted path; "/" separates segments.
 func get(t *testing.T, text, path string) any {
 	t.Helper()
-	v := decoded(t, text)
+	return at(decoded(t, text), path)
+}
+
+func at(v any, path string) any {
 	for _, name := range strings.Split(path, "/") {
 		obj, _ := v.(map[string]any)
 		v = obj[name]
@@ -130,7 +133,19 @@ func get(t *testing.T, text, path string) any {
 
 func decoded(t *testing.T, text string) any {
 	t.Helper()
-	v, err := decodeJSON(strings.TrimPrefix(text, "\ufeff"))
+	return decodedAs(t, "x.json", text)
+}
+
+// decodedAs reads text in the format of the file name.
+func decodedAs(t *testing.T, name, text string) any {
+	t.Helper()
+	var v any
+	var err error
+	if text = strings.TrimPrefix(text, "\ufeff"); strings.HasSuffix(name, ".toml") {
+		v, err = decodeTree(text)
+	} else {
+		v, err = decodeJSON(text)
+	}
 	if err != nil {
 		t.Fatalf("%v in:\n%s", err, text)
 	}
@@ -139,9 +154,9 @@ func decoded(t *testing.T, text string) any {
 
 func (e *env) has(rel string, want map[string]any) {
 	e.Helper()
-	text := e.read(rel)
+	v := decodedAs(e.T, rel, e.read(rel))
 	for path, w := range want {
-		if got := get(e.T, text, path); !reflect.DeepEqual(got, w) {
+		if got := at(v, path); !reflect.DeepEqual(got, w) {
 			e.Errorf("%s: %s = %v, want %v", rel, path, got, w)
 		}
 	}

@@ -17,6 +17,7 @@ const (
 	claudeFile = ".claude/settings.json"
 	openFile   = ".config/opencode/opencode.json"
 	openFileC  = ".config/opencode/opencode.jsonc"
+	codexPath  = ".codex/config.toml"
 )
 
 type toolCase struct {
@@ -25,11 +26,28 @@ type toolCase struct {
 	edit     [2]string
 	kept     map[string]any // after disconnecting an edited file
 	want     map[string]any // after connecting
+	add      [2]string      // adds {mine: 1} to a file that we made, empty for JSON
+	texts    []string       // more files to restore exactly
+	broken   []string       // files that cannot be connected
 }
+
+func jsonBroken(key string) []string {
+	return []string{
+		"{", `{"a":}`, "[]", "null", `"x"`, "{} x", `{"` + key + `": []}`, `{"` + key + `": null}`,
+		`{"a":1,"a":2}`, `{"` + key + `":{},"` + key + `":{}}`, `{"` + key + `":{"x":1,"x":1}}`, `{"a":1,"\u0061":2}`,
+	}
+}
+
+var (
+	jsonAdd   = [2]string{"{", `{"mine": 1,`}
+	jsonTexts = []string{
+		"{}", "", " \n", "\ufeff", `{"a":1}`, "{ }\n\n", `{"env":{},"provider":{}}`, "{\n    \"env\": {}\n}",
+	}
+)
 
 var toolCases = []toolCase{
 	{
-		id: "claude-code", file: claudeFile,
+		id: "claude-code", file: claudeFile, add: jsonAdd, texts: jsonTexts, broken: jsonBroken("env"),
 		existing: `{
   "permissions": {"allow": ["Bash(ls:*)"]},
   "env": {
@@ -56,7 +74,7 @@ var toolCases = []toolCase{
 		},
 	},
 	{
-		id: "opencode", file: openFileC,
+		id: "opencode", file: openFileC, add: jsonAdd, texts: jsonTexts, broken: jsonBroken("provider"),
 		existing: `{
 	// my settings
 	"theme": "dark", // keep me
@@ -81,6 +99,44 @@ var toolCases = []toolCase{
 			"provider/openai/options/apiKey": userKey,
 		},
 	},
+	{
+		id: "codex", file: codexPath, add: [2]string{"model =", "mine = 1\nmodel ="},
+		texts: codexTexts, broken: codexBroken,
+		existing: `# my settings
+model   = 'full-model-id' # keep me
+model_provider = "corp"
+approval_policy = "on-request"
+notes = """
+model = "in a text"
+[model_providers.corp]
+"""
+# work
+profile = "work"   # for the office
+
+[profiles.work] # a table
+model = "other-model"
+[model_providers.corp]
+name = "Corp"
+base_url = "https://corp.example/v1"
+experimental_bearer_token = "` + userKey + `"
+
+[tui]
+theme = "dark"
+`,
+		edit: [2]string{`theme = "dark"`, `theme = "changed"`},
+		kept: map[string]any{
+			"tui/theme": "changed", "model": "full-model-id", "model_provider": "corp", "profile": "work",
+			"model_providers/corp/experimental_bearer_token": userKey, "model_providers/d-router": nil,
+		},
+		want: map[string]any{
+			"model": "main", "model_provider": "d-router", "profile": nil, "profiles/work/model": "other-model",
+			"model_providers/d-router": map[string]any{
+				"name": "D-Router", "base_url": "http://127.0.0.1:20777/v1", "wire_api": "responses", "experimental_bearer_token": testKey,
+			},
+			"model_providers/corp/base_url": "https://corp.example/v1", "approval_policy": "on-request",
+			"notes": "model = \"in a text\"\n[model_providers.corp]\n",
+		},
+	},
 }
 
 func forTools(t *testing.T, f func(*env, toolCase)) {
@@ -91,10 +147,9 @@ func forTools(t *testing.T, f func(*env, toolCase)) {
 
 func TestConnectAndRestoreExactly(t *testing.T) {
 	forTools(t, func(e *env, c toolCase) {
-		for _, text := range []string{
+		for _, text := range append([]string{
 			c.existing, strings.ReplaceAll(c.existing, "\n", "\r\n"), "\ufeff" + c.existing, strings.TrimSpace(c.existing),
-			"{}", "", " \n", "\ufeff", `{"a":1}`, "{ }\n\n", `{"env":{},"provider":{}}`, "{\n    \"env\": {}\n}",
-		} {
+		}, c.texts...) {
 			e.write(c.file, text)
 			e.connect(c.id)
 			got := e.read(c.file)
@@ -126,7 +181,7 @@ func TestConnectWritesValues(t *testing.T) {
 		e.connect(c.id)
 		e.has(c.file, c.want)
 		got := e.read(c.file)
-		for _, comment := range []string{"// my settings", "// keep me"} {
+		for _, comment := range []string{"// my settings", "// keep me", "# my settings", "# keep me", "# a table"} {
 			if strings.Contains(c.existing, comment) && !strings.Contains(got, comment) {
 				e.Errorf("%s is lost:\n%s", comment, got)
 			}
@@ -141,7 +196,9 @@ func TestMissingFile(t *testing.T) {
 			file = openFile
 		}
 		e.connect(c.id)
-		strict(e.T, e.read(file))
+		if c.id != "codex" {
+			strict(e.T, e.read(file))
+		}
 		if fi, err := os.Stat(e.path(file)); err != nil || fi.Mode().Perm() != 0o600 {
 			e.Errorf("mode %v, %v", fi.Mode(), err)
 		}
@@ -170,9 +227,9 @@ func TestMissingFile(t *testing.T) {
 
 		// A file we made and the user added to stays, without our keys.
 		e.connect(c.id)
-		e.edit(file, "{", `{"mine": 1,`)
+		e.edit(file, c.add[0], c.add[1])
 		e.disconnect(c.id)
-		if got := decoded(e.T, e.read(file)); fmt.Sprint(got) != "map[mine:1]" {
+		if got := decodedAs(e.T, file, e.read(file)); fmt.Sprint(got) != "map[mine:1]" {
 			e.Errorf("got %v", got)
 		}
 	})
@@ -273,11 +330,7 @@ func TestReconnectAfterUserChange(t *testing.T) {
 
 func TestUnusableFiles(t *testing.T) {
 	forTools(t, func(e *env, c toolCase) {
-		key := map[string]string{"claude-code": "env", "opencode": "provider"}[c.id]
-		for _, text := range []string{
-			"{", `{"a":}`, "[]", "null", `"x"`, "{} x", `{"` + key + `": []}`, `{"` + key + `": null}`,
-			`{"a":1,"a":2}`, `{"` + key + `":{},"` + key + `":{}}`, `{"` + key + `":{"x":1,"x":1}}`, `{"a":1,"\u0061":2}`,
-		} {
+		for _, text := range c.broken {
 			e.write(c.file, text)
 			err := e.m.Connect(c.id, endpoint)
 			_, perr := e.m.Preview(c.id, endpoint)
@@ -491,7 +544,7 @@ func TestMasking(t *testing.T) {
 
 func TestInstalled(t *testing.T) {
 	e := newEnv(t)
-	forTool := map[string]string{"claude-code": "claude", "opencode": "opencode"}
+	forTool := map[string]string{"claude-code": "claude", "opencode": "opencode", "codex": "codex"}
 	for id, bin := range forTool {
 		if e.status(id).Installed {
 			t.Errorf("%s installed in an empty home", id)

@@ -25,11 +25,18 @@ func TestRandomEdits(t *testing.T) {
 			"provider/d-router/options/headers", "provider/d-router/models/main/limit", "provider/d-router/models/fast/name",
 			"model", "small_model", "enabled_providers", "provider/other/name", "theme", "agent/x/model",
 		},
+		"codex": {
+			"model_providers/d-router/base_url", "model_providers/d-router/experimental_bearer_token", "model_providers/d-router/env_key",
+			"model_providers/d-router/name", "model_providers/d-router/http_headers/X-A", "model_providers/d-router/stream_max_retries",
+			"model", "model_provider", "model_providers/other/name", "profile", "review_model", "agents/default_subagent_model", "tui/theme", "x/y/z",
+		},
 	}
-	addressOf := map[string]string{"claude-code": "env/ANTHROPIC_BASE_URL", "opencode": "provider/d-router/options/baseURL"}
-	bound := []string{"env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_API_KEY", "env/CLAUDE_CODE_USE_BEDROCK", "provider/d-router/options/apiKey"}
+	addressOf := map[string]string{"claude-code": "env/ANTHROPIC_BASE_URL", "opencode": "provider/d-router/options/baseURL", "codex": "model_providers/d-router/base_url"}
+	bound := []string{"env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_API_KEY", "env/CLAUDE_CODE_USE_BEDROCK", "provider/d-router/options/apiKey",
+		"model_providers/d-router/experimental_bearer_token", "model_providers/d-router/env_key",
+		"model_providers/d-router/http_headers/X-A"}
 	written := map[string][]setting{}
-	for _, tool := range jsonTools() {
+	for _, tool := range append(jsonTools(), codexTool()) {
 		written[tool.id] = slices.DeleteFunc(tool.settings(endpoint), func(s setting) bool { return s.raw == "" })
 	}
 	seed := rand.Uint64()
@@ -37,6 +44,10 @@ func TestRandomEdits(t *testing.T) {
 	for _, c := range toolCases {
 		t.Run(c.id, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 1))
+			parse := parseJSON
+			if c.id == "codex" {
+				parse = parseTOML
+			}
 			for i := range 80 {
 				e := newEnv(t)
 				// want has what the user set and expects back.
@@ -46,11 +57,11 @@ func TestRandomEdits(t *testing.T) {
 						want[path] = fmt.Sprintf("user %d", r.IntN(1000))
 					}
 				}
-				text := render(r, want, c.id != "claude-code")
+				text := render(r, want, c.id)
 				e.write(c.file, text)
 
 				parsed := func() document {
-					d, err := parseJSON([]byte(e.read(c.file)))
+					d, err := parse([]byte(e.read(c.file)))
 					e.ok(err)
 					return d
 				}
@@ -84,6 +95,10 @@ func TestRandomEdits(t *testing.T) {
 					if _, ok := want[base]; ok && !byUser(d, base) {
 						delete(want, base)
 						withheld = true
+					}
+					// Codex would send credentials without an address to its default server.
+					if url := at(d, base); c.id == "codex" && url != nil && !byUser(d, base) {
+						want[base] = strings.Trim(url.Raw, `"`)
 					}
 					if !taken {
 						return
@@ -124,6 +139,9 @@ func TestRandomEdits(t *testing.T) {
 						if r.IntN(3) == 0 {
 							there := at(d, path) != nil
 							e.ok(d.Delete(strings.Split(path, "/")))
+							if strings.HasSuffix(path, "/http_headers/X-A") { // an empty table is not the same as none
+								e.ok(pruneEmpty(d, [][]string{{"model_providers", "d-router", "http_headers"}}))
+							}
 							// Deleting a key we took out changes nothing we could see, so
 							// the saved value comes back.
 							if aside[path] {
@@ -190,7 +208,7 @@ func TestRandomEdits(t *testing.T) {
 				got := e.read(c.file)
 				// Directly, without the model: the address and all that is bound to it come
 				// from the same moment.
-				final, err := parseJSON([]byte(got))
+				final, err := parse([]byte(got))
 				e.ok(err)
 				if url := at(final, addressOf[c.id]); url != nil {
 					for _, path := range bound {
@@ -206,10 +224,18 @@ func TestRandomEdits(t *testing.T) {
 				if !edited && got != text {
 					t.Fatalf("round %d: not restored exactly\n%s\nwant\n%s", i, got, text)
 				}
-				if flat := flatten(decoded(t, got)); !reflect.DeepEqual(flat, want) {
+				flat := flatten(decodedAs(t, c.file, got))
+				if name := "model_providers/d-router/name"; c.id == "codex" && want[name] == "" && flat[name] == "D-Router" {
+					// Codex does not start if the user's keys are in a table without a name.
+					want[name] = flat[name]
+					if n := strings.Count(fmt.Sprint(slices.Collect(maps.Keys(flat))), "model_providers/d-router/"); n < 2 {
+						t.Fatalf("round %d: only our name is left\n%s", i, got)
+					}
+				}
+				if !reflect.DeepEqual(flat, want) {
 					t.Fatalf("round %d: got\n%v\nwant\n%v\nstart\n%s\nend\n%s", i, flat, want, text, got)
 				}
-				if strings.Contains(text, "/* head */") && !strings.Contains(got, "/* head */") {
+				if (strings.Contains(text, "/* head") || strings.Contains(text, "# head")) && !strings.Contains(got, " head") {
 					t.Fatalf("round %d: comment lost\n%s", i, got)
 				}
 			}
@@ -218,9 +244,12 @@ func TestRandomEdits(t *testing.T) {
 }
 
 // render writes a config with random layout, if wanted with a comment.
-func render(r *rand.Rand, flat map[string]string, comment bool) string {
+func render(r *rand.Rand, flat map[string]string, id string) string {
+	if id == "codex" {
+		return renderTOML(r, flat)
+	}
 	starts := []string{"{/* head */}", "{\n/* head */\n}\n", "{\n    /* head */ \"z\": [\n    ],\n}"}
-	if !comment {
+	if id == "claude-code" {
 		starts = []string{"{}", "", "{\n    \"z\": [\n    ]\n}"}
 	}
 	d, _ := parseJSON([]byte(starts[r.IntN(3)]))
@@ -228,6 +257,32 @@ func render(r *rand.Rand, flat map[string]string, comment bool) string {
 		_ = d.Set(strings.Split(path, "/"), value{Raw: jsonRaw(v), Index: r.IntN(3) - 1})
 	}
 	return string(d.Bytes())
+}
+
+// renderTOML writes a config with sections in any order, or with dotted keys.
+func renderTOML(r *rand.Rand, flat map[string]string) string {
+	sections := map[string]string{}
+	root := []string{"", "# head\n", "# head\n\n"}[r.IntN(3)]
+	dotted := r.IntN(4) == 0
+	for path, v := range flat {
+		names := strings.Split(path, "/")
+		n := len(names) - 1
+		line := names[n] + []string{" = ", "=", "   = "}[r.IntN(3)] + tomlRaw(v) + []string{"", " # note"}[r.IntN(2)] + "\n"
+		if n == 0 {
+			root += line
+		} else if dotted {
+			root += strings.Join(names[:n], ".") + "." + line
+		} else {
+			sections[strings.Join(names[:n], ".")] += line
+		}
+	}
+	for name, lines := range sections { // in random order
+		root += []string{"", "\n", "\n# about\n"}[r.IntN(3)] + "[" + name + "]\n" + lines
+	}
+	if r.IntN(4) == 0 {
+		root = strings.TrimSuffix(root, "\n")
+	}
+	return root
 }
 
 // flatten lists the strings of a config; empty objects and other values are left out.

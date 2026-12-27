@@ -89,6 +89,10 @@ type value struct {
 	Raw   string
 	Index int    // position in its container, negative for the end
 	Lead  string // comments in front of it, which stay when it is deleted
+	// After is the path of the key in front of it, if there is one. TOML only.
+	After []string `json:",omitempty"`
+	// Source is everything that Delete takes out, if that is more than Raw. TOML only.
+	Source string `json:",omitempty"`
 	// Address is set for the original of a bound setting: the address it was next to.
 	Address *string
 }
@@ -100,6 +104,22 @@ type setting struct {
 	secret bool                  // raw is the local key
 	bound  bool                  // a credential for the address in baseURL, or goes before it
 	when   func(raw string) bool // if set, only a present value it accepts is changed
+	// whenIn is like when, for a value whose meaning depends on the rest of the file.
+	whenIn func(doc document, raw string) bool
+	// needed is set for a value without which the tool rejects its container. Ours
+	// stays if the user has something else in there.
+	needed bool
+}
+
+// changes reports whether connecting changes the key, which has the value cur now.
+func (s *setting) changes(doc document, cur *value) bool {
+	switch {
+	case s.when != nil:
+		return cur != nil && s.when(cur.Raw)
+	case s.whenIn != nil:
+		return cur != nil && s.whenIn(doc, cur.Raw)
+	}
+	return true
 }
 
 type tool struct {
@@ -113,6 +133,13 @@ type tool struct {
 	decode   func(raw string) (any, error)
 	settings func(Endpoint) []setting
 	baseURL  []string // the key that makes the tool use us
+	// selector is a second key that has to be ours for the tool to use us, if set.
+	selector []string
+	// keepAddress is set if the tool would send credentials without an address to some
+	// default server. Then our address stays next to credentials the user added to it.
+	keepAddress bool
+	// reverse makes disconnecting go backwards and remove our containers at once.
+	reverse bool
 }
 
 // Manager connects and disconnects tools. It is safe for concurrent use, but does
@@ -133,7 +160,7 @@ func New(home string, s secrets.Store, dataDir string) *Manager {
 	m := &Manager{
 		home:   home,
 		vault:  &vault{dir: filepath.Join(dataDir, "toolconfig"), secrets: s},
-		tools:  jsonTools(),
+		tools:  append(jsonTools(), codexTool()),
 		getenv: os.Getenv,
 	}
 	if runtime.GOOS != "windows" {
@@ -186,14 +213,16 @@ func (t *tool) inspect(path string, h header) (connected, modified bool) {
 	if err != nil {
 		return false, true
 	}
-	connected = containsPath(marks, t.baseURL)
+	address := containsPath(marks, t.baseURL)
+	selected := t.selector == nil || containsPath(marks, t.selector)
 	for i, k := range h.Keys {
 		v, err := doc.Get(k.Path)
 		ours := err == nil && rec.holds(t, i, v)
 		modified = modified || !ours
-		connected = connected || ours && slices.Equal(k.Path, t.baseURL)
+		address = address || ours && slices.Equal(k.Path, t.baseURL)
+		selected = selected || ours && slices.Equal(k.Path, t.selector)
 	}
-	return connected, modified || len(h.Keys) == 0
+	return address && selected, modified || len(h.Keys) == 0
 }
 
 func (m *Manager) installed(t *tool) bool {
@@ -252,9 +281,9 @@ func (t *tool) plan(path string, doc document, e Endpoint) ([]step, error) {
 	for _, s := range t.settings(e) {
 		cur, err := doc.Get(s.path)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s", ErrUnparsable, path)
+			return nil, fmt.Errorf("%w: %s", err, path)
 		}
-		st := step{setting: s, cur: cur, apply: s.when == nil || cur != nil && s.when(cur.Raw)}
+		st := step{setting: s, cur: cur, apply: s.changes(doc, cur)}
 		if st.apply {
 			st.target = s.raw
 		} else if cur != nil {
@@ -263,6 +292,25 @@ func (t *tool) plan(path string, doc document, e Endpoint) ([]step, error) {
 		steps = append(steps, st)
 	}
 	return steps, nil
+}
+
+// apply does the steps in doc.
+func (t *tool) apply(path string, doc document, steps []step) error {
+	for _, s := range steps {
+		if t.same(s.cur, s.target) {
+			continue
+		}
+		var err error
+		if s.target == "" {
+			err = doc.Delete(s.path)
+		} else {
+			err = doc.Set(s.path, value{Raw: s.target, Index: -1})
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, path)
+		}
+	}
+	return nil
 }
 
 // Preview returns what Connect would change now. It writes nothing.
@@ -284,6 +332,9 @@ func (m *Manager) Preview(id string, e Endpoint) ([]Change, error) {
 	}
 	steps, err := t.plan(path, doc, e)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.apply(path, doc, steps); err != nil {
 		return nil, err
 	}
 	var changes []Change
@@ -404,18 +455,8 @@ func (m *Manager) connect(t *tool, e Endpoint, old *left) error {
 	rec.addDirs(dirs)
 	rec.addDirs(missingDirs(filepath.Dir(target)))
 
-	for _, s := range steps {
-		if t.same(s.cur, s.target) {
-			continue
-		}
-		if s.target == "" {
-			err = doc.Delete(s.path)
-		} else {
-			err = doc.Set(s.path, value{Raw: s.target, Index: -1})
-		}
-		if err != nil {
-			return err
-		}
+	if err := t.apply(path, doc, steps); err != nil {
+		return err
 	}
 	out := doc.Bytes()
 	if err := t.verify(out, steps); err != nil {
