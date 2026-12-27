@@ -87,7 +87,7 @@ App (một tiến trình Go)
 
 ### 4.2 Lưu key
 
-- API key của nhà cung cấp và key local lưu trong Keychain, không ghi vào SQLite hay log. (9router lưu key nhà cung cấp dạng plaintext trong SQLite; đã kiểm chứng.)
+- API key của nhà cung cấp và key local lưu trong Keychain, không ghi vào SQLite hay log. M0 đo được: với thư viện hiện tại, chương trình khác của cùng người dùng đọc được các key này mà không bị hỏi (xem `docs/m0-results.md`). (9router lưu key nhà cung cấp dạng plaintext trong SQLite; đã kiểm chứng.)
 - Key local vẫn phải ghi vào file cấu hình của công cụ. Key này chỉ dùng được với engine trên máy đó.
 - UI chỉ hiển thị 4 ký tự cuối của key nhà cung cấp.
 
@@ -220,8 +220,8 @@ Lỗi hiển thị theo cấu trúc: chuyện gì xảy ra, cần làm gì, nút
 ## 7. Phát hành
 
 - macOS: `.dmg` universal (Apple Silicon và Intel), ký Developer ID, notarize. Cần tài khoản Apple Developer của chủ dự án.
-- Phiên bản macOS tối thiểu: theo mức Wails 3 hỗ trợ, xác định ở M0.
-- Cập nhật bằng updater của Wails 3, lấy bản phát hành từ GitHub Releases, có kiểm tra chữ ký. Cập nhật khi người dùng đồng ý.
+- Phiên bản macOS tối thiểu: 13, theo mức của Go 1.27 (xác định ở M0).
+- Cập nhật bằng updater của Wails 3, provider `endpoint`: manifest và file cập nhật có chữ ký đặt ở GitHub Releases. Provider `github` không mang chữ ký nên không dùng. App tự so phiên bản của bản vừa tải trước khi khởi động lại, vì số phiên bản trong manifest không được ký. Cập nhật khi người dùng đồng ý.
 - Danh sách model gợi ý nằm trong App và cập nhật theo bản phát hành. Danh sách đầy đủ lấy trực tiếp từ nhà cung cấp.
 - Mã nguồn mở, license MIT (Đề xuất).
 - Tên và logo App không dùng tên 9router, Claude, OpenAI hoặc nhà cung cấp khác; chỉ nhắc tên dạng chữ để mô tả tương thích.

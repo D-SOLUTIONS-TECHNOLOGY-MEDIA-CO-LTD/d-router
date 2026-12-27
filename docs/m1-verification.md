@@ -9,9 +9,11 @@ Ngày chạy: 2026-12-27. Máy: Linux x86-64, Go 1.27.5, Node 22.24.
 | Claude Code, Codex, OpenCode sửa một file qua D-Router, nhà cung cấp giả lập | Đạt trên Linux |
 | Mọi cặp 3 format công cụ và 3 loại nhà cung cấp, có và không stream | Đạt (test tự động) |
 | Claude Code, Codex, OpenCode sửa một file qua DeepSeek và OpenRouter thật | Đạt trên Linux |
-| Anthropic, OpenAI, Gemini gọi trực tiếp với key thật | **Chưa chạy** |
-| macOS, Windows | **Chưa chạy**; mã chỉ được biên dịch và `go vet` cho hai hệ này |
-| Kho khóa thật của hệ điều hành (Keychain, Credential Manager, Secret Service) | **Chưa chạy**; các lần chạy dưới đây dùng `--secrets dev` |
+| Anthropic gọi trực tiếp với key thật | Một câu hỏi không dùng tool đạt (xem dưới) |
+| OpenAI, Gemini gọi trực tiếp với key thật | **Chưa chạy** |
+| macOS | Test tự động đạt trên CI; một lần dùng thật với Claude Code đạt (xem dưới) |
+| Windows | **Chưa chạy**; mã chỉ được biên dịch và `go vet` |
+| Kho khóa thật của hệ điều hành | Keychain đạt trên một máy Mac. Credential Manager, Secret Service **chưa chạy**; các lần chạy trên Linux dùng `--secrets dev` |
 
 Điều kiện qua M1 trong bản thiết kế là "qua ít nhất 2 nhà cung cấp": đạt với DeepSeek và OpenRouter thật.
 
@@ -113,6 +115,10 @@ Mỗi dòng: `tool connect`, `serve`, công cụ đọc rồi sửa một file, 
 - Dữ liệu suy luận của DeepSeek được gửi lại ở các lượt sau; vòng tool chạy tiếp được sau khi D-Router khởi động lại.
 - Chuyển nhà cung cấp giữa vòng tool, cả hai chiều DeepSeek và OpenRouter: đạt sau khi sửa (xem dưới).
 
+### Trên máy Mac thật
+
+Chủ dự án chạy ngày 2026-12-27: build từ mã nguồn, `provider add anthropic` với key thật, `tool connect claude-code`, `serve`, một câu hỏi từ Claude Code, `tool disconnect`. Key đọc lại được từ Keychain qua nhiều lần chạy. Request tới thẳng Anthropic (`claude-opus-4-8`) trả 200 sau 5,8 giây. Chưa thử vòng đọc rồi sửa file, nên phần tool và thinking với Anthropic trực tiếp vẫn chưa kiểm chứng.
+
 ### Phát hiện
 
 - DeepSeek trả 400 khi vòng tool đang dở có lời gọi của nhà cung cấp khác, vì thiếu `reasoning_content`. DeepSeek chấp nhận giá trị rỗng, nên D-Router điền giá trị này. Chỉ áp dụng cho nhà cung cấp `deepseek`; địa chỉ tùy chỉnh thì không.
@@ -133,5 +139,5 @@ go test -tags live -run Live -v ./internal/e2e
 
 ## Việc còn lại trước khi coi M1 là xong
 
-1. Chạy trên macOS với Keychain thật, gồm cả nhà cung cấp tùy chỉnh không có key (giá trị rỗng) và cổng bị chương trình khác chiếm trên `0.0.0.0`.
+1. Trên macOS: nhà cung cấp tùy chỉnh không có key (giá trị rỗng), cổng bị chương trình khác chiếm trên `0.0.0.0`, và Claude Code sửa một file qua Anthropic trực tiếp.
 2. Chạy test `live` trực tiếp với Anthropic, OpenAI và Gemini. Gemini cần nhất: nếu thiếu chữ ký suy luận, vòng tool đang dở có thể bị từ chối.

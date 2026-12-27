@@ -63,12 +63,12 @@ Nếu tắt `serve` mà không ngắt kết nối, công cụ sẽ báo lỗi ch
 - Khi `serve` đang chạy, chỉ các lệnh xem dùng được: `status`, `provider list`, `tool list`, `tool preview`. Các lệnh khác báo "already running"; hãy dừng `serve` trước.
 - Cổng mặc định là 20777. Nếu bị chiếm: `./drouter port 20888`. Các công cụ đang kết nối được ghi lại cổng mới. Nếu một công cụ chưa nhận được cổng mới, `status` và `tool list` sẽ báo; chạy lại cùng lệnh `port` để sửa.
 - Codex hiện cảnh báo "Model metadata for `main` not found". Đây là điều bình thường.
-- API key lưu trong kho khóa của hệ điều hành (Keychain trên macOS; Linux cần một dịch vụ Secret Service như GNOME Keyring). `--secrets dev` lưu key **không mã hóa** trong một file, chỉ dành cho phát triển; nếu dùng thì phải thêm vào mọi lệnh.
+- API key lưu trong kho khóa của hệ điều hành (Keychain trên macOS; Linux cần một dịch vụ Secret Service như GNOME Keyring). Trên macOS, chương trình khác chạy dưới cùng tài khoản đọc được các key này mà không bị hỏi. `--secrets dev` lưu key **không mã hóa** trong một file, chỉ dành cho phát triển; nếu dùng thì phải thêm vào mọi lệnh.
 - Trước khi xóa D-Router, hãy ngắt kết nối mọi công cụ.
 
 ### Chưa kiểm chứng
 
-Đã thử trên Linux: Claude Code, Codex và OpenCode sửa được file qua D-Router với DeepSeek và OpenRouter thật. **Chưa thử** gọi trực tiếp Anthropic, OpenAI, Gemini bằng key thật; chưa chạy trên máy macOS và Windows thật, và chưa dùng kho khóa thật của hệ điều hành. Chi tiết: [docs/m1-verification.md](docs/m1-verification.md).
+Đã thử trên Linux: Claude Code, Codex và OpenCode sửa được file qua D-Router với DeepSeek và OpenRouter thật. Trên một máy Mac: thêm key, Keychain và một câu hỏi từ Claude Code tới thẳng Anthropic đều chạy. **Chưa thử** sửa file qua Anthropic trực tiếp, OpenAI, Gemini, và Windows. Chi tiết: [docs/m1-verification.md](docs/m1-verification.md).
 
 ## Dự kiến có trong bản đầu
 
