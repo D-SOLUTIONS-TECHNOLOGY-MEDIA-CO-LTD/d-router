@@ -17,21 +17,27 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 	if err != nil {
 		return nil, err
 	}
+	gone, err := prior.gone(t, doc)
+	if err != nil {
+		return nil, err
+	}
 	oursPresent := len(marks) > 0
-	var taken []int // credentials that are saved for the first time
+	var taken []int // originals of bound settings that are saved for the first time
 	done := map[string]bool{}
 	for _, s := range steps {
 		done[pathID(s.path)] = true
 		i := prior.find(s.path)
 		marked := containsPath(marks, s.path)
-		ours := i >= 0 && (marked || prior.holds(t, i, s.cur))
+		ours := i >= 0 && (marked || prior.holds(t, i, s.cur) || gone && s.cur == nil)
 		if !s.apply && !ours {
 			continue
 		}
 		k, orig := keyState{Path: s.path}, s.cur
 		if ours {
-			// Should we stop before the file is written, this is still in it.
-			k.Written = append(k.Written, k.hash(t, rec.Salt, s.cur))
+			if marked || prior.holds(t, i, s.cur) {
+				// Should we stop before the file is written, this is still in it.
+				k.Written = append(k.Written, k.hash(t, rec.Salt, s.cur))
+			}
 			orig = prior.Originals[i]
 			oursPresent = oursPresent || s.cur != nil
 		} else if marked {
@@ -46,7 +52,7 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 			target = &value{Raw: s.target}
 		}
 		k.Written = append(k.Written, k.hash(t, rec.Salt, target))
-		if s.login && !ours && orig != nil {
+		if s.bound && !ours && orig != nil {
 			taken = append(taken, len(rec.Keys))
 		}
 		rec.add(k, orig)
@@ -71,7 +77,7 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 		}
 	}
 	if prior == nil {
-		if !oursPresent {
+		if rec.Unknown = oursPresent; !oursPresent {
 			rec.Snapshot = &cur.data
 		}
 		return rec, nil
@@ -85,7 +91,7 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 		if err != nil {
 			return nil, err
 		}
-		if prior.holds(t, i, v) {
+		if prior.holds(t, i, v) || gone && v == nil {
 			rec.add(keyState{Path: k.Path, Written: []string{k.hash(t, rec.Salt, v)}}, prior.Originals[i])
 			oursPresent = oursPresent || v != nil
 		}
@@ -94,6 +100,8 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 		rec.addMade(p)
 	}
 	rec.addDirs(prior.Dirs)
+	rec.notices = prior.notices
+	rec.Unknown = prior.Unknown && oursPresent
 	switch {
 	case prior.wrote(cur):
 		rec.Snapshot, rec.MadeFile = prior.Snapshot, prior.MadeFile
@@ -107,20 +115,25 @@ func (t *tool) newRecord(prior *record, path string, doc document, steps []step,
 	return rec, nil
 }
 
-// restore puts back the original of every key that still holds our value. withheld
-// reports credentials that were left out: they must not get to another address than
-// the one they were next to.
-func (t *tool) restore(doc document, rec *record) (withheld bool, err error) {
+// restore puts back the original of every key that still holds our value, or of all
+// keys if someone else took the connection out. Bound settings are left out if the
+// address is not the one they were next to.
+func (t *tool) restore(doc document, rec *record) (n notices, err error) {
 	marks, err := t.leftovers(doc, rec)
 	if err != nil {
-		return false, err
+		return n, err
 	}
+	gone, err := rec.gone(t, doc)
+	if err != nil {
+		return n, err
+	}
+	removed := len(marks) > 0
 	ours := func(i int, cur *value) bool {
-		return rec.holds(t, i, cur) || containsPath(marks, rec.Keys[i].Path)
+		return rec.holds(t, i, cur) || gone && cur == nil || containsPath(marks, rec.Keys[i].Path)
 	}
 	url, err := doc.Get(t.baseURL)
 	if err != nil {
-		return false, err
+		return n, err
 	}
 	if i := rec.find(t.baseURL); i >= 0 && ours(i, url) {
 		url = rec.Originals[i]
@@ -135,14 +148,15 @@ func (t *tool) restore(doc document, rec *record) (withheld bool, err error) {
 	for i, k := range rec.Keys {
 		cur, err := doc.Get(k.Path)
 		if err != nil {
-			return false, err
+			return n, err
 		}
 		if !ours(i, cur) {
 			continue
 		}
+		removed = removed || cur != nil
 		orig := rec.Originals[i]
 		if orig != nil && orig.Address != nil && *orig.Address != address {
-			withheld, orig = true, nil
+			n.Withheld, orig = rec.File, nil
 		}
 		switch {
 		case orig == nil:
@@ -153,13 +167,13 @@ func (t *tool) restore(doc document, rec *record) (withheld bool, err error) {
 			moved = append(moved, back{k.Path, *orig})
 		}
 		if err != nil {
-			return false, err
+			return n, err
 		}
 	}
 	for _, p := range marks {
 		if rec.find(p) < 0 {
 			if err := doc.Delete(p); err != nil {
-				return false, err
+				return n, err
 			}
 		}
 	}
@@ -168,10 +182,13 @@ func (t *tool) restore(doc document, rec *record) (withheld bool, err error) {
 	slices.SortStableFunc(moved, func(a, b back) int { return a.v.Index - b.v.Index })
 	for _, b := range moved {
 		if err := doc.Set(b.path, b.v); err != nil {
-			return false, err
+			return n, err
 		}
 	}
-	return withheld, pruneEmpty(doc, rec.Made)
+	if rec.Unknown && (removed || gone) {
+		n.Lost = rec.File
+	}
+	return n, pruneEmpty(doc, rec.Made)
 }
 
 // pruneEmpty deletes the containers at paths that hold nothing, the inner ones first.

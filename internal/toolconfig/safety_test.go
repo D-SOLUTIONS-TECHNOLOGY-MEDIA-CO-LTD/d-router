@@ -321,8 +321,13 @@ func TestConnectOverLeftovers(t *testing.T) {
 		e.connect(c.id)
 		file := e.status(c.id).File
 		e.ok(os.RemoveAll(e.data))
-		e.ok(e.m.Connect(c.id, Endpoint{Port: 9999, Key: testKey}))
-		e.disconnect(c.id)
+		for range 2 {
+			e.ok(e.m.Connect(c.id, Endpoint{Port: 9999, Key: testKey}))
+		}
+		if err := e.m.Disconnect(c.id); !errors.Is(err, ErrOriginalsLost) {
+			e.Errorf("got %v", err)
+		}
+		e.disconnect(c.id) // said once
 		b, err := os.ReadFile(file)
 		e.ok(err)
 		if got := decoded(e.T, string(b)); fmt.Sprint(got) != "map[]" {

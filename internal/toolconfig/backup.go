@@ -2,6 +2,7 @@ package toolconfig
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -69,6 +70,33 @@ type record struct {
 	// Snapshot is the whole file before we changed it, empty if there was none. It
 	// is nil once the user has edited the file.
 	Snapshot *[]byte
+	// Unknown is set if the file already held a connection that we had no record of.
+	// The originals of those keys are nil then, but there may have been some.
+	Unknown bool
+	notices
+}
+
+// notices is what Disconnect has to tell the user when it is done: the file concerned,
+// or nothing.
+type notices struct {
+	Withheld string // ErrCredentialsWithheld
+	Lost     string // ErrOriginalsLost
+}
+
+func (n *notices) add(more notices) {
+	n.Withheld = cmp.Or(n.Withheld, more.Withheld)
+	n.Lost = cmp.Or(n.Lost, more.Lost)
+}
+
+func (n notices) err() error {
+	var errs []error
+	if n.Withheld != "" {
+		errs = append(errs, fmt.Errorf("%w: %s", ErrCredentialsWithheld, n.Withheld))
+	}
+	if n.Lost != "" {
+		errs = append(errs, fmt.Errorf("%w: %s", ErrOriginalsLost, n.Lost))
+	}
+	return errors.Join(errs...)
 }
 
 func (r *record) add(k keyState, orig *value) {
@@ -105,6 +133,23 @@ func (r *record) wrote(c content) bool {
 
 func (r *record) isSnapshot(c content) bool {
 	return r.Snapshot != nil && c.exists == !r.MadeFile && string(c.data) == string(*r.Snapshot)
+}
+
+// gone reports whether none of the keys we wrote is in doc: someone took the whole
+// connection out.
+func (r *record) gone(t *tool, doc document) (bool, error) {
+	if r == nil {
+		return false, nil
+	}
+	for i, k := range r.Keys {
+		if r.holds(t, i, nil) {
+			continue // a key we took out
+		}
+		if v, err := doc.Get(k.Path); err != nil || v != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func pathID(path []string) string { return strings.Join(path, "\x1f") }

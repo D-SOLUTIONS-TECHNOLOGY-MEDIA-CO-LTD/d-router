@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,7 +27,11 @@ func TestRandomEdits(t *testing.T) {
 		},
 	}
 	addressOf := map[string]string{"claude-code": "env/ANTHROPIC_BASE_URL", "opencode": "provider/d-router/options/baseURL"}
-	credentials := []string{"env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_API_KEY", "provider/d-router/options/apiKey"}
+	bound := []string{"env/ANTHROPIC_AUTH_TOKEN", "env/ANTHROPIC_API_KEY", "env/CLAUDE_CODE_USE_BEDROCK", "provider/d-router/options/apiKey"}
+	written := map[string][]setting{}
+	for _, tool := range jsonTools() {
+		written[tool.id] = slices.DeleteFunc(tool.settings(endpoint), func(s setting) bool { return s.raw == "" })
+	}
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	for _, c := range toolCases {
@@ -62,11 +67,11 @@ func TestRandomEdits(t *testing.T) {
 					old     []string              // files as we connected them
 					saved   = map[string]string{} // want when we last connected
 					aside   = map[string]bool{}   // saved, and not in the file
-					address = map[string]string{} // of each credential, when it was saved
+					address = map[string]string{} // next to each bound value, when it was saved
 				)
 				connect := func() {
 					d := parsed()
-					for _, path := range credentials {
+					for _, path := range bound {
 						if byUser(d, path) {
 							address[path] = want[addressOf[c.id]]
 						}
@@ -104,7 +109,22 @@ func TestRandomEdits(t *testing.T) {
 						}
 						e.write(c.file, string(d.Bytes()))
 					}
-					restored := r.IntN(4) == 0
+					removed := r.IntN(4) == 0
+					if removed { // someone takes out every key that Connect writes
+						edited = true
+						d := parsed()
+						for _, s := range written[c.id] {
+							e.ok(d.Delete(s.path))
+							path := strings.Join(s.path, "/")
+							if v, ok := saved[path]; ok {
+								want[path] = v
+							} else {
+								delete(want, path)
+							}
+						}
+						e.write(c.file, string(d.Bytes()))
+					}
+					restored := !removed && r.IntN(4) == 0
 					if restored { // the user puts back a file from an earlier connect
 						edited = true
 						e.write(c.file, old[r.IntN(len(old))])
@@ -122,13 +142,13 @@ func TestRandomEdits(t *testing.T) {
 					}
 					if r.IntN(2) == 0 {
 						connect()
-					} else if restored {
+					} else if restored || removed {
 						break
 					}
 				}
 				d := parsed()
 				withheld := false
-				for _, path := range credentials {
+				for _, path := range bound {
 					if _, ok := want[path]; ok && !byUser(d, path) && address[path] != want[addressOf[c.id]] {
 						delete(want, path)
 						withheld = true

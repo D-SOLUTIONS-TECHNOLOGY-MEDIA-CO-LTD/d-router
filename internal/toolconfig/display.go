@@ -3,6 +3,7 @@ package toolconfig
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -10,8 +11,9 @@ import (
 var (
 	secretName = regexp.MustCompile(`(?i)token|key|secret|password|helper|authorization|credential|cookie`)
 	headerName = regexp.MustCompile(`(?i)headers$`)
-	urlUser    = regexp.MustCompile(`://\S*@`)
+	urlUser    = regexp.MustCompile(`://[^/?#\s]*@`)
 	urlQuery   = regexp.MustCompile(`\?[^#\s]*`)
+	urlRest    = regexp.MustCompile(`#\S*`)
 )
 
 // display returns a value for people. Strings come without quotes.
@@ -88,12 +90,16 @@ func maskAll(v any) any {
 	return maskText(v)
 }
 
-// maskURL hides the login and the query values of addresses in s.
+// maskURL hides the login, the query values and the fragment of an address.
 func maskURL(s string) string {
 	if !strings.Contains(s, "://") {
 		return s
 	}
+	if _, err := url.Parse(s); err != nil {
+		return "****" // we cannot tell where the secrets are
+	}
 	s = urlUser.ReplaceAllString(s, "://****@")
+	s = urlRest.ReplaceAllString(s, "#****")
 	return urlQuery.ReplaceAllStringFunc(s, func(q string) string {
 		parts := strings.Split(q[1:], "&")
 		for i, p := range parts {

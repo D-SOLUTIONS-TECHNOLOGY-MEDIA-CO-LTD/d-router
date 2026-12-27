@@ -38,9 +38,9 @@ var (
 	// nothing was changed, and that Disconnect has to be called first.
 	ErrOriginalsLost = errors.New("the original settings could not be restored")
 	// ErrCredentialsWithheld is returned by Disconnect when everything is done, but
-	// saved credentials were not put back, because the file now has another address
-	// than the one they belong to.
-	ErrCredentialsWithheld = errors.New("the previous credentials were not restored, because the address was changed")
+	// saved credentials or provider switches were not put back, because the file now
+	// has another address than the one they belong to.
+	ErrCredentialsWithheld = errors.New("the previous credentials or provider switches were not restored, because the address was changed")
 )
 
 // Endpoint is where tools reach D-Router.
@@ -83,7 +83,7 @@ type value struct {
 	Raw   string
 	Index int    // position in its container, negative for the end
 	Lead  string // comments in front of it, which stay when it is deleted
-	// Address is set for the original of a credential: the address it belongs to.
+	// Address is set for the original of a bound setting: the address it was next to.
 	Address *string
 }
 
@@ -92,7 +92,7 @@ type setting struct {
 	path   []string
 	raw    string                // the value we write, empty to take the key out
 	secret bool                  // raw is the local key
-	login  bool                  // a credential for the address in baseURL
+	bound  bool                  // a credential for the address in baseURL, or goes before it
 	when   func(raw string) bool // if set, only a present value it accepts is changed
 }
 
@@ -307,6 +307,10 @@ func (m *Manager) checked(id string, e Endpoint) (*tool, error) {
 
 // Connect points a tool to D-Router. For a connected tool it writes the current
 // values again; the saved originals stay.
+//
+// An error always means that the tool was not connected. If the tool reads another
+// file than before, the old one is disconnected first. What Disconnect would report
+// about that is saved and returned by the next Disconnect.
 func (m *Manager) Connect(id string, e Endpoint) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -314,7 +318,11 @@ func (m *Manager) Connect(id string, e Endpoint) error {
 	if err != nil {
 		return err
 	}
-	return retry(func() error { return m.connect(t, e) })
+	var old notices
+	if err := retry(func() error { return m.connect(t, e, &old) }); err != nil {
+		return errors.Join(err, old.err())
+	}
+	return nil
 }
 
 // Disconnect puts back what Connect changed. Keys the user changed since then stay
@@ -340,7 +348,8 @@ func retry(f func() error) error {
 	}
 }
 
-func (m *Manager) connect(t *tool, e Endpoint) error {
+// connect adds to old what disconnecting another file has to report.
+func (m *Manager) connect(t *tool, e Endpoint, old *notices) error {
 	prior, err := m.vault.load(t.id)
 	if err != nil {
 		return err
@@ -348,9 +357,11 @@ func (m *Manager) connect(t *tool, e Endpoint) error {
 	path := t.file(m)
 	if prior != nil && prior.File != path {
 		// The tool reads another file now, for example a new opencode.jsonc.
-		if err := m.disconnect(t); err != nil {
+		n, err := m.undo(t, prior)
+		if err != nil {
 			return err
 		}
+		old.add(n)
 		prior = nil
 	}
 	target, cur, err := open(path)
@@ -369,12 +380,14 @@ func (m *Manager) connect(t *tool, e Endpoint) error {
 	var dirs []string
 	if prior != nil && !cur.exists {
 		// The user deleted the file, and the originals with it: start again.
+		old.add(prior.notices)
 		dirs, prior = prior.Dirs, nil
 	}
 	rec, err := t.newRecord(prior, path, doc, steps, cur)
 	if err != nil {
 		return err
 	}
+	rec.notices.add(*old)
 	rec.addDirs(dirs)
 	rec.addDirs(missingDirs(filepath.Dir(target)))
 
@@ -438,56 +451,57 @@ func (m *Manager) disconnect(t *tool) error {
 	if err != nil {
 		return err
 	}
+	n, err := m.undo(t, rec)
+	if err != nil {
+		return err
+	}
+	return n.err()
+}
+
+// undo puts the file of a record back and removes the record.
+func (m *Manager) undo(t *tool, rec *record) (notices, error) {
+	n := rec.notices
 	target, cur, err := open(rec.File)
 	if err != nil {
-		return err
+		return n, err
 	}
 	m.sweep(target)
-	if !cur.exists || rec.isSnapshot(cur) {
-		if !cur.exists {
-			removeDirs(rec.Dirs)
-		}
-		return m.vault.remove(t.id)
+	switch {
+	case !cur.exists:
+		removeDirs(rec.Dirs)
+	case rec.isSnapshot(cur):
+	case rec.Snapshot != nil && rec.wrote(cur) && rec.MadeFile:
+		err = m.remove(target, cur, rec.Dirs)
+	case rec.Snapshot != nil && rec.wrote(cur):
+		err = m.write(target, *rec.Snapshot, cur)
+	default:
+		var more notices
+		more, err = m.undoKeys(t, rec, target, cur)
+		n.add(more)
 	}
-	if rec.Snapshot != nil && rec.wrote(cur) {
-		if rec.MadeFile {
-			err = m.remove(target, cur, rec.Dirs)
-		} else {
-			err = m.write(target, *rec.Snapshot, cur)
-		}
-		if err != nil {
-			return err
-		}
-		return m.vault.remove(t.id)
+	if err != nil {
+		return n, err
 	}
+	return n, m.vault.remove(t.id)
+}
 
+// undoKeys puts back single keys of a file that is not as we wrote it.
+func (m *Manager) undoKeys(t *tool, rec *record, target string, cur content) (notices, error) {
 	doc, err := t.parseFile(rec.File, cur)
 	if err != nil {
-		return err
+		return notices{}, err
 	}
-	withheld, err := t.restore(doc, rec)
+	n, err := t.restore(doc, rec)
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, rec.File)
+		return n, fmt.Errorf("%w: %s", err, rec.File)
 	}
 	if err := m.vault.saveBackup(t.id, cur.data); err != nil {
-		return err
+		return n, err
 	}
 	if empty, err := doc.Empty(nil); err == nil && empty && rec.MadeFile {
-		if err := m.remove(target, cur, rec.Dirs); err != nil {
-			return err
-		}
-		return m.vault.remove(t.id)
+		return n, m.remove(target, cur, rec.Dirs)
 	}
-	if err := m.writeEdited(t, target, doc, cur); err != nil {
-		return err
-	}
-	if err := m.vault.remove(t.id); err != nil {
-		return err
-	}
-	if withheld {
-		return fmt.Errorf("%w: %s", ErrCredentialsWithheld, rec.File)
-	}
-	return nil
+	return n, m.writeEdited(t, target, doc, cur)
 }
 
 // text returns a string value, or "" for anything else.

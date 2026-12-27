@@ -258,13 +258,13 @@ func TestReconnectAfterUserChange(t *testing.T) {
 	e.edit(claudeFile, `"zoom"`, `"model": "model-new", "zoom"`)
 	e.connect("claude-code")
 	e.has(claudeFile, map[string]any{"env/ANTHROPIC_BASE_URL": "http://127.0.0.1:20777", "env/CLAUDE_CODE_USE_VERTEX": nil, "model": nil})
-	// The key belongs to the first address, not to the second.
+	// The key and the first switch belong to the first address, not to the second.
 	if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
 		t.Errorf("got %v", err)
 	}
 	e.has(claudeFile, map[string]any{
 		"env/ANTHROPIC_BASE_URL": "https://second.example", "env/ANTHROPIC_API_KEY": nil, "model": "model-new",
-		"env/ANTHROPIC_AUTH_TOKEN": nil, "env/FOO": "bar", "env/CLAUDE_CODE_USE_BEDROCK": "1",
+		"env/ANTHROPIC_AUTH_TOKEN": nil, "env/FOO": "bar", "env/CLAUDE_CODE_USE_BEDROCK": nil,
 	})
 	if v := get(t, e.read(claudeFile), "env/CLAUDE_CODE_USE_VERTEX"); fmt.Sprint(v) != "1" {
 		t.Errorf("vertex switch is %v", v)
@@ -470,7 +470,14 @@ func TestMasking(t *testing.T) {
 		{"model", `"abcdefgh1234"`, "abcdefgh1234"},
 		{"headers", `{"Authorization": "Bearer 0123456789"}`, `{"Authorization":"****6789"}`},
 		{"headers", `{"X-Org": "acme", "X-N": [1]}`, `{"X-N":["****"],"X-Org":"****"}`},
-		{"baseURL", `"https://host/v1?sig=abc&v=2&raw#top"`, "https://host/v1?sig=****&v=****&****#top"},
+		{"baseURL", `"https://host/v1?sig=abc&v=2&raw#top"`, "https://host/v1?sig=****&v=****&****#****"},
+		{"baseURL", `"https://host/v1?user=me@corp.com&key=SECRET"`, "https://host/v1?user=****&key=****"},
+		{"baseURL", `"https://host/v1?sig=SEC@RET"`, "https://host/v1?sig=****"},
+		{"baseURL", `"https://me:p@ss@host/v1?sig=SEC@RET#x"`, "https://****@host/v1?sig=****#****"},
+		{"baseURL", `"https://host/v1#access_token=SEC@RET?a=SECRET"`, "https://host/v1#****"},
+		{"baseURL", `"https://host?sig=SECRET"`, "https://host?sig=****"},
+		{"baseURL", `"https://me:pa/SECRET@host/v1"`, "****"},
+		{"baseURL", `"https://host/a@b/v1"`, "https://host/a@b/v1"},
 		{"model", `"vendor/a?b=c"`, "vendor/a?b=c"},
 		{"list", `["a", "b"]`, `["a","b"]`},
 		{"baseURL", `"https://me:hunter2@host/v1"`, "https://****@host/v1"},

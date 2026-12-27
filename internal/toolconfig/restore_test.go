@@ -1,10 +1,13 @@
 package toolconfig
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -262,5 +265,267 @@ func TestStaleTempFiles(t *testing.T) {
 		e.missing(".claude/.drouter-123")
 		e.read(".claude/.drouter-456")
 		e.read(".claude/.drouter-notes")
+	}
+}
+
+// Two data directories connect and disconnect in every order, with up to four
+// connects. In the end the original values are back, or a Disconnect said that they
+// are lost.
+func TestTwoDataDirectoriesInAnyOrder(t *testing.T) {
+	other := Endpoint{Port: 20888, Key: "dr-" + strings.Repeat("b", 64)}
+	for _, c := range []struct {
+		name, id, file, start string
+		second                Endpoint
+		mayLose               bool
+	}{
+		{"claude-code", "claude-code", claudeFile, toolCases[0].existing, other, false},
+		{"same endpoint", "claude-code", claudeFile, gatewayConfig, endpoint, false},
+		{"only an address", "claude-code", claudeFile, `{"env": {"ANTHROPIC_BASE_URL": "https://gateway.example"}}`, other, false},
+		// We write a list only if there is one, so a second connection may not have it.
+		// Then the first cannot tell whether the user removed the list.
+		{"list", "claude-code", claudeFile, `{"availableModels": ["sonnet"], "a": 1}`, other, true},
+		{"no file", "claude-code", claudeFile, "", other, false},
+		{"opencode", "opencode", openFileC, toolCases[1].existing, other, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			orders := 0
+			run := func(order string) {
+				orders++
+				e := newEnv(t)
+				if c.start != "" {
+					e.write(c.file, c.start)
+				}
+				managers := map[byte]*Manager{'A': e.m}
+				e.data += "2"
+				managers['B'] = e.newManager()
+				ends := map[byte]Endpoint{'A': endpoint, 'B': c.second}
+				var lost []string
+				for i := 0; i < len(order); i += 2 {
+					who := order[i]
+					if order[i+1] == '+' {
+						e.ok(managers[who].Connect(c.id, ends[who]))
+						e.has(c.file, map[string]any{}) // it can be read
+						continue
+					}
+					if err := managers[who].Disconnect(c.id); errors.Is(err, ErrOriginalsLost) {
+						lost = append(lost, order[i:i+2])
+					} else if err != nil {
+						t.Fatalf("%s: %v", order, err)
+					}
+				}
+				want, got := map[string]any{}, map[string]any{}
+				if c.start != "" {
+					want = decoded(t, c.start).(map[string]any)
+				}
+				if _, err := os.Stat(e.path(c.file)); err == nil {
+					got = decoded(t, e.read(c.file)).(map[string]any)
+				}
+				if !reflect.DeepEqual(got, want) && (!c.mayLose || len(lost) == 0) {
+					t.Errorf("%s: lost by %v, got %v", order, lost, got)
+				}
+			}
+			var next func(order string, connects int, on map[byte]bool)
+			next = func(order string, connects int, on map[byte]bool) {
+				if order != "" && !on['A'] && !on['B'] {
+					run(order)
+				}
+				for _, who := range []byte("AB") {
+					if order == "" && who == 'B' {
+						continue // the same with other names
+					}
+					with := maps.Clone(on)
+					if with[who] = true; connects < 4 {
+						next(order+string(who)+"+", connects+1, with)
+					}
+					if with[who] = false; on[who] {
+						next(order+string(who)+"-", connects, with)
+					}
+				}
+			}
+			next("", 0, map[byte]bool{})
+			if orders != 208 {
+				t.Errorf("%d orders", orders)
+			}
+		})
+	}
+}
+
+// With all our keys gone the originals come back. One key left means that the user
+// changed the rest.
+func TestConnectionTakenOut(t *testing.T) {
+	const url = `"ANTHROPIC_BASE_URL": "https://mine.example"`
+	for _, c := range []struct {
+		name, after string
+		again       bool
+		want        map[string]any
+		withheld    bool
+	}{
+		{"all keys", `{"env": {"FOO": "1"}, "a": 2}`, false, map[string]any{
+			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/ANTHROPIC_AUTH_TOKEN": "gateway-token",
+			"env/ANTHROPIC_API_KEY": userKey, "env/FOO": "1", "a": json.Number("2"),
+		}, false},
+		{"all keys, connected again", `{}`, true, map[string]any{
+			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/ANTHROPIC_AUTH_TOKEN": "gateway-token", "env/ANTHROPIC_API_KEY": userKey,
+		}, false},
+		{"a new credential stays", `{"env": {"ANTHROPIC_API_KEY": "new"}}`, false, map[string]any{
+			"env/ANTHROPIC_BASE_URL": "https://gateway.example", "env/ANTHROPIC_API_KEY": "new",
+		}, false},
+		{"not the address", `{"env": {` + url + `}}`, false, map[string]any{
+			"env/ANTHROPIC_BASE_URL": "https://mine.example", "env/ANTHROPIC_AUTH_TOKEN": nil, "env/ANTHROPIC_API_KEY": nil,
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.write(claudeFile, gatewayConfig)
+			e.connect("claude-code")
+			e.write(claudeFile, c.after)
+			if c.again {
+				e.connect("claude-code")
+			}
+			if err := e.m.Disconnect("claude-code"); errors.Is(err, ErrCredentialsWithheld) != c.withheld || !c.withheld && err != nil {
+				t.Errorf("got %v", err)
+			}
+			e.has(claudeFile, c.want)
+		})
+	}
+}
+
+// What there is to say about the file we left is said by the next Disconnect.
+func TestNoticeOfMovedFile(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		e := newEnv(t)
+		e.write(openFile, `{"provider": {"d-router": {"options": {"baseURL": "https://a.example", "apiKey": "`+userKey+`"}}}}`)
+		e.connect("opencode")
+		want, not := ErrCredentialsWithheld, ErrOriginalsLost
+		if lost {
+			want, not = not, want
+			e.ok(os.RemoveAll(e.data))
+			e.connect("opencode")
+		} else {
+			e.edit(openFile, "http://127.0.0.1:20777/v1", "https://b.example")
+		}
+		e.write(openFileC, `{"model": "c/d"}`)
+		for range 2 {
+			e.connect("opencode")
+			e.has(openFileC, map[string]any{"model": "d-router/main"})
+		}
+		if got := e.read(openFile); strings.Contains(got, testKey) {
+			t.Errorf("still connected: %s", got)
+		}
+		err := e.m.Disconnect("opencode")
+		if !errors.Is(err, want) || errors.Is(err, not) || !strings.HasSuffix(err.Error(), "opencode.json") {
+			t.Errorf("got %v", err)
+		}
+		e.equal(openFileC, `{"model": "c/d"}`)
+		e.disconnect("opencode")
+	}
+}
+
+// The notice is also kept if the new file is deleted and connected again.
+func TestNoticeOutlivesFile(t *testing.T) {
+	e := newEnv(t)
+	e.write(openFile, `{"provider": {"d-router": {"options": {"baseURL": "https://a.example", "apiKey": "`+userKey+`"}}}}`)
+	e.connect("opencode")
+	e.edit(openFile, "http://127.0.0.1:20777/v1", "https://b.example")
+	e.vars["XDG_CONFIG_HOME"] = e.path("xdg")
+	e.connect("opencode")
+	e.ok(os.Remove(e.path("xdg/opencode/opencode.json")))
+	e.connect("opencode")
+	if err := e.m.Disconnect("opencode"); !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
+	e.missing("xdg")
+}
+
+// If the new file cannot be connected, Connect has to say it.
+func TestNoticeOfFailedMove(t *testing.T) {
+	e := newEnv(t)
+	e.write(openFile, `{"provider": {"d-router": {"options": {"baseURL": "https://a.example", "apiKey": "`+userKey+`"}}}}`)
+	e.connect("opencode")
+	e.edit(openFile, "http://127.0.0.1:20777/v1", "https://b.example")
+	e.write(openFileC, `{`)
+	if err := e.m.Connect("opencode", endpoint); !errors.Is(err, ErrUnparsable) || !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// The file we made is deleted, with a key in our record that is not put back.
+func TestWithheldAndFileDeleted(t *testing.T) {
+	e := newEnv(t)
+	e.connect("claude-code")
+	e.edit(claudeFile, `"env": {`, `"env": {"ANTHROPIC_API_KEY": "`+userKey+`",`)
+	e.edit(claudeFile, "http://127.0.0.1:20777", "https://mine.example")
+	e.connect("claude-code") // the key belongs to mine.example now
+	e.edit(claudeFile, `"ANTHROPIC_BASE_URL": "http://127.0.0.1:20777"`, `"ANTHROPIC_BASE_URL": null`)
+	e.edit(claudeFile, `"ANTHROPIC_BASE_URL": null,`, ``)
+	if err := e.m.Disconnect("claude-code"); !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
+	e.missing(claudeFile)
+}
+
+// A switch to another provider goes before the address, so it needs the old one too.
+func TestProviderSwitchStaysWithItsAddress(t *testing.T) {
+	for _, name := range []string{"BEDROCK", "VERTEX", "FOUNDRY", "MANTLE", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD"} {
+		for _, changed := range []bool{false, true} {
+			e := newEnv(t)
+			name := "CLAUDE_CODE_USE_" + name
+			e.write(claudeFile, `{"env": {"`+name+`": "1"}}`)
+			e.connect("claude-code")
+			e.edit(claudeFile, "{", `{"a": 1,`)
+			want := any("1")
+			if changed {
+				want = nil
+				e.edit(claudeFile, "http://127.0.0.1:20777", "https://mine.example")
+			}
+			if err := e.m.Disconnect("claude-code"); errors.Is(err, ErrCredentialsWithheld) != changed || !changed && err != nil {
+				t.Errorf("got %v", err)
+			}
+			e.has(claudeFile, map[string]any{"env/" + name: want})
+		}
+	}
+}
+
+// Originals are unknown only as long as the file has the connection we found.
+func TestUnknownOriginals(t *testing.T) {
+	const later = `{"env": {"ANTHROPIC_BASE_URL": "https://later.example"}}`
+	for _, c := range []struct {
+		name, after, want string
+		again, lost       bool
+	}{
+		{"new values by the user", later, later, true, false},
+		{"taken out by the user", `{"a": 1}`, `{"a": 1}`, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.write(claudeFile, gatewayConfig)
+			e.connect("claude-code")
+			e.ok(os.RemoveAll(e.data))
+			e.connect("claude-code")
+			e.write(claudeFile, c.after)
+			if c.again {
+				e.connect("claude-code")
+			}
+			if err := e.m.Disconnect("claude-code"); errors.Is(err, ErrOriginalsLost) != c.lost || !c.lost && err != nil {
+				t.Errorf("got %v", err)
+			}
+			if got := e.read(claudeFile); !reflect.DeepEqual(decoded(t, got), decoded(t, c.want)) {
+				t.Errorf("got %s", got)
+			}
+		})
+	}
+}
+
+func TestOpenCodeNativeProviderStaysWithItsAddress(t *testing.T) {
+	e := newEnv(t)
+	e.write(openFile, `{"providers": {"d-router": {"settings": {"apiKey": "`+userKey+`"}}}}`)
+	e.connect("opencode")
+	e.edit(openFile, "http://127.0.0.1:20777/v1", "https://b.example")
+	if err := e.m.Disconnect("opencode"); !errors.Is(err, ErrCredentialsWithheld) {
+		t.Errorf("got %v", err)
+	}
+	if got := e.read(openFile); strings.Contains(got, userKey) {
+		t.Errorf("got %s", got)
 	}
 }
