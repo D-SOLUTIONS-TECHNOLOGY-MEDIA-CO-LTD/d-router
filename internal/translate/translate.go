@@ -175,10 +175,32 @@ func joinArray(items []json.RawMessage) []byte {
 	return append(out, ']')
 }
 
-// member is the position of one value of a JSON object.
+// RenameMaxTokens renames the top-level max_tokens of a Chat request to
+// max_completion_tokens, unless the request has that too. All other bytes are kept.
+func RenameMaxTokens(chatRequest []byte) []byte {
+	members, err := scanObject(chatRequest)
+	if err != nil || slices.ContainsFunc(members, func(m member) bool { return m.key == "max_completion_tokens" }) {
+		return chatRequest
+	}
+	var out []byte
+	done := 0
+	for _, m := range members {
+		if m.key == "max_tokens" {
+			out = append(append(out, chatRequest[done:m.keyStart]...), `"max_completion_tokens"`...)
+			done = m.keyEnd
+		}
+	}
+	if done == 0 {
+		return chatRequest
+	}
+	return append(out, chatRequest[done:]...)
+}
+
+// member is the position of one key and its value in a JSON object.
 type member struct {
-	key        string
-	start, end int
+	key              string
+	start, end       int // of the value
+	keyStart, keyEnd int // with the quotes
 }
 
 // scanObject locates the top-level values of a JSON object.
@@ -192,16 +214,19 @@ func scanObject(b []byte) ([]member, error) {
 	}
 	var members []member
 	for dec.More() {
+		before := int(dec.InputOffset())
 		key, err := dec.Token()
 		if err != nil {
 			return nil, invalid("body is not a JSON object")
 		}
+		keyEnd := int(dec.InputOffset())
+		keyStart := before + bytes.IndexByte(b[before:keyEnd], '"')
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
 			return nil, invalid("body is not a JSON object")
 		}
 		end := int(dec.InputOffset())
-		members = append(members, member{key.(string), end - len(value), end})
+		members = append(members, member{key.(string), end - len(value), end, keyStart, keyEnd})
 	}
 	return members, nil
 }

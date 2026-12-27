@@ -163,3 +163,15 @@ func TestErrorBody(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorBodyWithCode(t *testing.T) {
+	for format, want := range map[provider.Format]string{
+		provider.Messages:  `{"type":"error","error":{"type":"invalid_request_error","message":"m"}}`,
+		provider.Chat:      `{"error":{"message":"m","type":"invalid_request_error","param":null,"code":"c"}}`,
+		provider.Responses: `{"error":{"message":"m","type":"invalid_request_error","param":null,"code":"c"}}`,
+	} {
+		if got := ErrorBodyWithCode(format, 400, "m", "c"); !reflect.DeepEqual(decode(t, got), decode(t, []byte(want))) {
+			t.Errorf("%s: %s", format, got)
+		}
+	}
+}

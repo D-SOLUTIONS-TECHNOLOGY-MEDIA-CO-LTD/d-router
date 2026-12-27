@@ -134,6 +134,12 @@ func failure(client provider.Format, cause error) sse.Event {
 
 // ErrorBody encodes an HTTP error response in the client's native shape.
 func ErrorBody(client provider.Format, status int, message string) []byte {
+	return ErrorBodyWithCode(client, status, message, "")
+}
+
+// ErrorBodyWithCode is ErrorBody with an error code other than the usual one of the
+// status. The Messages format has no codes, so there it is ignored.
+func ErrorBodyWithCode(client provider.Format, status int, message, errorCode string) []byte {
 	var v any
 	if client == provider.Messages {
 		v = map[string]any{
@@ -142,6 +148,9 @@ func ErrorBody(client provider.Format, status int, message string) []byte {
 		}
 	} else {
 		kind, code := openAIErrorType(status)
+		if errorCode != "" {
+			code = errorCode
+		}
 		v = map[string]any{
 			"error": map[string]any{"message": message, "type": kind, "param": nil, "code": code},
 		}

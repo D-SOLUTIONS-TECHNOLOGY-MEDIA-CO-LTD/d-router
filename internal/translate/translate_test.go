@@ -298,3 +298,18 @@ func TestToolChoiceNamesDroppedTool(t *testing.T) {
 		t.Errorf("Dropped = %q, want %q", res.Dropped, want)
 	}
 }
+
+func TestRenameMaxTokens(t *testing.T) {
+	for in, want := range map[string]string{
+		`{ "a":{"max_tokens":1} , "max_tokens" : 5,"z":1.0}`: `{ "a":{"max_tokens":1} , "max_completion_tokens" : 5,"z":1.0}`,
+		`{"max\u005ftokens":5}`:                              `{"max_completion_tokens":5}`,
+		`{"max_tokens":5,"max_completion_tokens":6}`:         `{"max_tokens":5,"max_completion_tokens":6}`,
+		`{"model":"max_tokens"}`:                             `{"model":"max_tokens"}`,
+		`{}`:                                                 `{}`,
+		`[1]`:                                                `[1]`,
+	} {
+		if got := RenameMaxTokens([]byte(in)); string(got) != want {
+			t.Errorf("%s: got %s", in, got)
+		}
+	}
+}
