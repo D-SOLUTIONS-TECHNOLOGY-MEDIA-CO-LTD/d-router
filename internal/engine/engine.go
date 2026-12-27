@@ -77,6 +77,8 @@ type Engine struct {
 	current  *instance          // nil when stopped
 	draining map[*instance]bool // former ones that still have requests
 
+	failures chan error // holds the latest one, see Failures
+
 	quit   chan struct{} // closed by Close
 	pruner sync.WaitGroup
 }
@@ -132,7 +134,7 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 		hooks: h, dirLock: dirLock, store: db, secrets: o.Secrets, client: o.HTTP, log: o.Log,
 		tools: o.Tools, localKey: localKey,
 		life: make(chan struct{}, 1), moving: map[string]bool{},
-		settings: settings, draining: map[*instance]bool{}, quit: make(chan struct{}),
+		settings: settings, draining: map[*instance]bool{}, failures: make(chan error, 1), quit: make(chan struct{}),
 	}
 	e.router = router.New(router.Deps{
 		Settings: e.Settings, Secrets: o.Secrets, Key: e.keyFor, HTTP: o.HTTP,

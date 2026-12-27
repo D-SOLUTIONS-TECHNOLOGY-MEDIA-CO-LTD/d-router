@@ -163,12 +163,12 @@ func TestConnectAndRestoreExactly(t *testing.T) {
 			if strings.Contains(text, "\r\n") && strings.Count(got, "\n") != strings.Count(got, "\r\n") {
 				e.Errorf("mixed line endings: %q", got)
 			}
-			if s := e.status(c.id); !s.Connected || s.UserModified || s.File != e.path(c.file) {
+			if s := e.status(c.id); !s.Connected || s.Port != testPort || s.UserModified || s.File != e.path(c.file) {
 				e.Errorf("status %+v", s)
 			}
 			e.disconnect(c.id)
 			e.equal(c.file, text)
-			if s := e.status(c.id); s.Connected || s.UserModified {
+			if s := e.status(c.id); s.Connected || s.Port != 0 || s.UserModified {
 				e.Errorf("status after disconnect %+v", s)
 			}
 		}

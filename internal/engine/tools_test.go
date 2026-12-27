@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -111,8 +112,11 @@ func TestSetPortMovesTools(t *testing.T) {
 			if read(t, codex) != own || read(t, openCode) != openCodeBefore {
 				t.Error("another tool was changed")
 			}
-			if moved, err := f.Engine.SetPort(second); err != nil || moved != nil {
-				t.Errorf("same port: %v %v", moved, err)
+			// The same port again writes the same.
+			before := read(t, claude)
+			moved, err = f.Engine.SetPort(second)
+			if err != nil || len(moved) != 1 || moved[0].Err != nil || read(t, claude) != before {
+				t.Errorf("same port: %+v %v", moved, err)
 			}
 			if err := f.DisconnectTool("claude-code"); err != nil {
 				t.Fatal(err)
@@ -147,6 +151,51 @@ func TestSetPortWithToolFailure(t *testing.T) {
 	}
 	if !strings.Contains(read(t, filepath.Join(home, ".config", "opencode", "opencode.json")), ":23456/v1") {
 		t.Error("the tool after the failed one was not changed")
+	}
+}
+
+// A tool that did not get the port is tried again when the same port is set.
+func TestSetPortAgain(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running %v", running), func(t *testing.T) {
+			f, tools, home := withTools(t, realPorts)
+			if _, err := f.Engine.SetPort(freePort(t)); err != nil {
+				t.Fatal(err)
+			}
+			if running {
+				f.start()
+			}
+			if err := f.ConnectTool("codex"); err != nil {
+				t.Fatal(err)
+			}
+			codex := filepath.Join(home, ".codex", "config.toml")
+			before := read(t, codex)
+			broken := errors.New("disk is full")
+			tools.refuse["codex"] = broken
+			port := freePort(t)
+			for i := range 2 {
+				moved, err := f.Engine.SetPort(port)
+				if err != nil || len(moved) != 1 || !errors.Is(moved[0].Err, broken) {
+					t.Errorf("try %d: %+v %v", i+1, moved, err)
+				}
+			}
+			if read(t, codex) != before {
+				t.Error("the file was changed")
+			}
+			delete(tools.refuse, "codex")
+			moved, err := f.Engine.SetPort(port)
+			if err != nil || len(moved) != 1 || moved[0].Err != nil {
+				t.Errorf("repaired: %+v %v", moved, err)
+			}
+			if !strings.Contains(read(t, codex), fmt.Sprintf(":%d/v1", port)) {
+				t.Error("the tool has the old port")
+			}
+		})
+	}
+	f := newFixture(t)
+	f.Close()
+	if f.SetPort(f.Settings().Port) == nil {
+		t.Error("a closed engine accepts a port")
 	}
 }
 
@@ -243,5 +292,30 @@ func TestRead(t *testing.T) {
 	v, err = Read(f.dir)
 	if err != nil || len(v.Settings.Main) != 1 || v.Today != (Totals{Requests: 1, Tokens: 7}) {
 		t.Errorf("%+v %v", v, err)
+	}
+}
+
+// Read leaves the file mode alone, and a database that is still empty is like none.
+func TestReadChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, databaseName)
+	write(t, path, "")
+	if v, err := Read(dir); err != nil || v.Settings.Port != config.Default().Port {
+		t.Errorf("%+v %v", v, err)
+	}
+	if b := read(t, path); b != "" {
+		t.Errorf("%d bytes were written", len(b))
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir); err != nil {
+		t.Error(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, %v", info.Mode(), err)
 	}
 }

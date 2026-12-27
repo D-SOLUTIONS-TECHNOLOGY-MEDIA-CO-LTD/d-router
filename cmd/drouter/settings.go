@@ -24,6 +24,9 @@ import (
 var (
 	providerID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,23}$`)
 	keyLike    = regexp.MustCompile(`^(sk|dr|rk|pk|xai|gsk|key|aiza)[-_]|^[0-9a-f]{20,}$`)
+	// keyInModel is narrower, as a provider may give its models any name: the prefixes of
+	// known kinds of keys, with what follows them if a name could begin the same way.
+	keyInModel = regexp.MustCompile(`(^|[/\s])((?i:sk)[-_]|gsk_|AIza[\w-]{10}|xai-[A-Za-z0-9]{20}|dr-[0-9a-f]{16}|hf_[A-Za-z0-9]{20})`)
 )
 
 // checkID refuses what cannot be the ID of a provider, above all a key: the ID is
@@ -198,6 +201,9 @@ func (a *app) setRoute(args []string) error {
 		if err != nil || checkID(r.Provider) != nil {
 			return usageError("A model is written as provider/model, for example openai/<model>. `drouter models <provider>` lists the names.")
 		}
+		if keyInModel.MatchString(r.Model) {
+			return usageError("This looks like an API key, not like a model. A model is written as provider/model, for example openai/<model>.\n" + leakedKey)
+		}
 		refs = append(refs, r)
 	}
 	e, _, err := a.open(nil)
@@ -305,7 +311,8 @@ func (a *app) status([]string) error {
 		return err
 	}
 	connected := []string{}
-	for _, t := range tools.Status() {
+	all := tools.Status()
+	for _, t := range all {
 		if t.Connected {
 			connected = append(connected, t.Name)
 		}
@@ -316,6 +323,7 @@ func (a *app) status([]string) error {
 	a.print("%-12s%s\n", "Tools", strings.Join(connected, ", "))
 	a.print("%-12s%d requests, %d tokens, %d answered by a later model of the list\n", "Today", v.Today.Requests, v.Today.Tokens, v.Today.Switched)
 	a.print("%-12s%s\n", "Data", a.dataDir)
+	a.wrongPorts(all, s.Port)
 	return nil
 }
 

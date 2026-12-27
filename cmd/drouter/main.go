@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -58,6 +60,8 @@ const (
 	secretsDev = "dev"
 )
 
+const leakedKey = "If this was a real key, delete it from the shell history or replace it."
+
 // usageError is a wrong command line. Its text never repeats an argument, which
 // could be a key pasted by mistake.
 type usageError string
@@ -79,11 +83,17 @@ var program = "drouter"
 
 func main() {
 	program = quoted(os.Args[0])
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop) // a second Ctrl+C ends the program at once
-	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, stopSignals()...)
+	go func() {
+		<-signals
+		// A second Ctrl+C ends the program at once. A second hangup does not: a closed
+		// terminal can send more than one.
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+		cancel()
+	}()
+	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run returns the exit code: 0, 1 for an error, 2 for a wrong command line.
@@ -157,12 +167,21 @@ func (a *app) parse(args []string) ([]string, error) {
 	return words, nil
 }
 
-// quoted makes a path usable in a shell if it has blanks.
+// plain is what no POSIX shell treats specially.
+var plain = regexp.MustCompile(`^[A-Za-z0-9_./:,@%+-]+$`)
+
+// quoted writes a path so that a shell takes it as one word, as it is.
 func quoted(path string) string {
-	if strings.ContainsAny(path, " \t'&;()$") {
-		return `"` + path + `"`
+	if runtime.GOOS == "windows" { // " cannot be in a path there
+		if strings.ContainsAny(path, " \t'&;()$") {
+			return `"` + path + `"`
+		}
+		return path
 	}
-	return path
+	if plain.MatchString(path) {
+		return path
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
 func (a *app) command(words []string) error {
@@ -201,8 +220,7 @@ func (a *app) command(words []string) error {
 		return usageError("--base-url is only for `provider add`.")
 	case len(args) > c.max && name == "provider add":
 		return usageError("The API key is not accepted on the command line: the shell keeps a history and other programs can see it. " +
-			"Run the command without it and paste the key when asked.\n" +
-			"If this was a real key, delete it from the shell history or replace it.")
+			"Run the command without it and paste the key when asked.\n" + leakedKey)
 	case len(args) > c.max:
 		return usageError(fmt.Sprintf("Too many arguments for `drouter %s`.", name))
 	case len(args) < c.min:

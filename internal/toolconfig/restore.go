@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -481,10 +482,20 @@ func (t *tool) oursByHeader(doc document, h header) ([][]string, error) {
 }
 
 var (
-	localURL       = regexp.MustCompile(`^http://127\.0\.0\.1:\d{1,5}(/v1)?$`)
+	localURL       = regexp.MustCompile(`^http://127\.0\.0\.1:(\d{1,5})(/v1)?$`)
 	localKey       = regexp.MustCompile(`^dr-[0-9a-f]{64}$`) // see secrets.EnsureLocalKey
 	localKeyInText = regexp.MustCompile(`dr-[0-9a-f]{64}`)
 )
+
+// localPort returns the port of an address that we wrote, or 0.
+func localPort(url string) int {
+	m := localURL.FindStringSubmatch(url)
+	if m == nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(m[1])
+	return port
+}
 
 // leftovers returns the keys that hold a value D-Router wrote at some time, maybe
 // on another port or from another data directory. Only the token proves it: it is in

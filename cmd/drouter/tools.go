@@ -19,8 +19,13 @@ func (a *app) listTools([]string) error {
 	if err != nil {
 		return err
 	}
+	v, err := engine.Read(a.dataDir)
+	if err != nil {
+		return err
+	}
 	t := a.table()
-	for _, s := range m.Status() {
+	all := m.Status()
+	for _, s := range all {
 		state := "not connected"
 		switch {
 		case s.Connected && s.UserModified:
@@ -34,7 +39,22 @@ func (a *app) listTools([]string) error {
 		}
 		fmt.Fprintf(t, "%s\t%s\t%s\t%s\n", s.ID, s.Name, state, s.File)
 	}
-	return t.Flush()
+	if err := t.Flush(); err != nil {
+		return err
+	}
+	a.wrongPorts(all, v.Settings.Port)
+	return nil
+}
+
+// wrongPorts names the connected tools that do not reach D-Router, because an earlier
+// change of the port did not get into their files.
+func (a *app) wrongPorts(all []toolconfig.ToolStatus, port int) {
+	for _, s := range all {
+		if s.Connected && s.Port != port {
+			a.print("%s points to port %d, but D-Router uses port %d. To repair it: %s\n",
+				s.Name, s.Port, port, a.hint("tool connect "+s.ID))
+		}
+	}
 }
 
 // findTool returns the state of a tool. An unknown ID is not repeated, it could be a

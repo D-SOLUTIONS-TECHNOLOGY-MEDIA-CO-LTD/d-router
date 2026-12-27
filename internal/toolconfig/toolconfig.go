@@ -65,6 +65,7 @@ type ToolStatus struct {
 	Installed      bool // the program or its configuration directory was found
 	Connected      bool // it points to us
 	UserModified   bool // we connected it and one of our keys was changed since
+	Port           int  // of the address in its file, 0 if it is not connected
 }
 
 // document is a parsed configuration file. Its methods fail with ErrUnparsable if
@@ -200,26 +201,28 @@ func (m *Manager) Status() []ToolStatus {
 			s.File = h.File
 		}
 		var changed bool
-		s.Connected, changed = t.inspect(s.File, h)
+		s.Port, changed = t.inspect(s.File, h)
+		s.Connected = s.Port != 0
 		s.UserModified = exists && changed
 		all = append(all, s)
 	}
 	return all
 }
 
-func (t *tool) inspect(path string, h header) (connected, modified bool) {
+// inspect returns the port of ours that the tool points to, or 0.
+func (t *tool) inspect(path string, h header) (port int, modified bool) {
 	_, cur, err := open(path)
 	if err != nil {
-		return false, true
+		return 0, true
 	}
 	doc, err := t.parseUsable(path, cur)
 	if err != nil {
-		return false, true
+		return 0, true
 	}
 	rec := &record{header: h}
 	marks, err := t.leftovers(doc, rec)
 	if err != nil {
-		return false, true
+		return 0, true
 	}
 	address := containsPath(marks, t.baseURL)
 	selected := t.selector == nil || containsPath(marks, t.selector)
@@ -230,7 +233,11 @@ func (t *tool) inspect(path string, h header) (connected, modified bool) {
 		address = address || ours && slices.Equal(k.Path, t.baseURL)
 		selected = selected || ours && slices.Equal(k.Path, t.selector)
 	}
-	return address && selected, modified || len(h.Keys) == 0
+	if address && selected {
+		v, _ := doc.Get(t.baseURL)
+		port = localPort(t.text(v))
+	}
+	return port, modified || len(h.Keys) == 0
 }
 
 func (m *Manager) installed(t *tool) bool {

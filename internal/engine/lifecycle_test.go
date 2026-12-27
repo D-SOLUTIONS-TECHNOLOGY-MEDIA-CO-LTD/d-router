@@ -372,3 +372,54 @@ func TestRecordFails(t *testing.T) {
 		t.Errorf("log %s", f.log)
 	}
 }
+
+// Only a server that ends by itself is reported.
+func TestFailures(t *testing.T) {
+	f := newFixture(t, realPorts)
+	none := func(when string) {
+		t.Helper()
+		select {
+		case err := <-f.Failures():
+			t.Errorf("%s: %v", when, err)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	ports := func() {
+		t.Helper()
+		if err := f.SetPort(freePort(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ports()
+	f.start()
+	ports()
+	none("moved")
+	f.stop()
+	none("stopped")
+
+	f.start()
+	fail := func() {
+		t.Helper()
+		f.mu.Lock()
+		ln := f.current.listener
+		f.mu.Unlock()
+		ln.Close()
+		for end := time.Now().Add(5 * time.Second); f.Status().Running; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("still running")
+			}
+		}
+	}
+	fail() // nobody listens
+	f.start()
+	none("started again")
+	fail()
+	select {
+	case err := <-f.Failures():
+		if err == nil {
+			t.Error("no reason")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("not reported")
+	}
+}

@@ -21,6 +21,8 @@ import (
 // ErrPortBusy reports that another program uses the port.
 var ErrPortBusy = errors.New("the port is used by another program")
 
+var errClosed = errors.New("the engine is closed")
+
 // unwindLimit is for requests to end after their connections were closed.
 const unwindLimit = 5 * time.Second
 
@@ -119,6 +121,10 @@ func (e *Engine) serve(ln net.Listener) *instance {
 		ErrorLog:          slog.NewLogLogger(slog.DiscardHandler, slog.LevelError), // could quote a request
 	}
 	old := e.replace(i) // before it can fail
+	select {            // what became of an earlier server does not matter any more
+	case <-e.failures:
+	default:
+	}
 	go func() {
 		err := i.server.Serve(ln)
 		e.mu.Lock()
@@ -126,6 +132,7 @@ func (e *Engine) serve(ln net.Listener) *instance {
 		if unexpected {
 			e.current = nil
 			e.draining[i] = true
+			e.failures <- err // has room: serve empties it
 		}
 		e.mu.Unlock()
 		if unexpected {
@@ -206,7 +213,7 @@ func (e *Engine) Start() error {
 	closed, running, port := e.closed, e.current != nil, e.settings.Port
 	e.mu.Unlock()
 	if closed {
-		return errors.New("the engine is closed")
+		return errClosed
 	}
 	if running {
 		return errors.New("the server is already running")
@@ -219,6 +226,10 @@ func (e *Engine) Start() error {
 	e.log.Info("server started", "port", port)
 	return nil
 }
+
+// Failures delivers the reason if the server ends without Stop, Close or SetPort. It is
+// not running then; Start may be called again.
+func (e *Engine) Failures() <-chan error { return e.failures }
 
 // Stop lets running requests end for up to 10 seconds, or until ctx is done, and
 // then cancels them. Their usage has been recorded when it returns. If ctx is done
@@ -253,18 +264,23 @@ func (e *Engine) stop(ctx context.Context) error {
 
 // SetPort changes the port. A running server moves to it at once, while requests on
 // the old port may end. If the new port cannot be used, nothing changes and there is
-// an error. Otherwise the connected tools get the new address; the results say for
-// which of them that failed.
+// an error. Otherwise the connected tools get the address; the results say for which of
+// them that failed. Setting the same port again repairs those.
 func (e *Engine) SetPort(port int) ([]ToolResult, error) {
 	_ = e.lock(context.Background())
 	defer e.unlock()
 	e.toolsMu.Lock()
 	defer e.toolsMu.Unlock()
-	if e.Settings().Port == port {
-		return nil, nil
+	e.mu.Lock()
+	closed, same := e.closed, e.settings.Port == port
+	e.mu.Unlock()
+	if closed {
+		return nil, errClosed
 	}
-	if err := e.move(port); err != nil {
-		return nil, err
+	if !same {
+		if err := e.move(port); err != nil {
+			return nil, err
+		}
 	}
 	return e.moveTools(), nil
 }

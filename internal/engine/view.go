@@ -3,7 +3,6 @@ package engine
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -34,18 +33,14 @@ type View struct {
 	Today    Totals
 }
 
-// Read returns the saved state without opening an engine, so it also works while
-// another process has one open. A directory without a database gives the defaults
-// and is not created.
+// Read returns the saved state without opening an engine, so it also works while one is
+// open, in another process or in this one. A directory without a database gives the
+// defaults. Read creates nothing and changes no file modes.
 func Read(dataDir string) (View, error) {
-	path := filepath.Join(dataDir, databaseName)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	db, err := store.OpenRead(filepath.Join(dataDir, databaseName))
+	if errors.Is(err, fs.ErrNotExist) {
 		return View{Settings: config.Default()}, nil
 	} else if err != nil {
-		return View{}, err
-	}
-	db, err := store.Open(path)
-	if err != nil {
 		return View{}, err
 	}
 	defer db.Close()

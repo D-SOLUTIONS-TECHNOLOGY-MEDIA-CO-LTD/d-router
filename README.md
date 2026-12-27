@@ -61,7 +61,7 @@ Nếu tắt `serve` mà không ngắt kết nối, công cụ sẽ báo lỗi ch
 - Tự chuyển khi lỗi: thêm nhiều model theo thứ tự, ví dụ `./drouter route set main openai/MODEL-A anthropic/MODEL-B`. Việc nhẹ chạy nền có danh sách riêng: `route set fast`.
 - Xem trước mà không đổi gì: `./drouter tool preview codex`. Xem tình trạng: `./drouter status`.
 - Khi `serve` đang chạy, chỉ các lệnh xem dùng được: `status`, `provider list`, `tool list`, `tool preview`. Các lệnh khác báo "already running"; hãy dừng `serve` trước.
-- Cổng mặc định là 20777. Nếu bị chiếm: `./drouter port 20888`. Các công cụ đang kết nối được ghi lại cổng mới.
+- Cổng mặc định là 20777. Nếu bị chiếm: `./drouter port 20888`. Các công cụ đang kết nối được ghi lại cổng mới. Nếu một công cụ chưa nhận được cổng mới, `status` và `tool list` sẽ báo; chạy lại cùng lệnh `port` để sửa.
 - Codex hiện cảnh báo "Model metadata for `main` not found". Đây là điều bình thường.
 - API key lưu trong kho khóa của hệ điều hành (Keychain trên macOS; Linux cần một dịch vụ Secret Service như GNOME Keyring). `--secrets dev` lưu key **không mã hóa** trong một file, chỉ dành cho phát triển; nếu dùng thì phải thêm vào mọi lệnh.
 - Trước khi xóa D-Router, hãy ngắt kết nối mọi công cụ.

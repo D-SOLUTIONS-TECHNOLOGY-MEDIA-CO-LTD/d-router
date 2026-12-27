@@ -15,6 +15,7 @@ func (a *app) serve([]string) error {
 		return err
 	}
 	defer e.Close()
+	ignoreBrokenPipe() // stopping has to go on when nobody reads the output any more
 	port := e.Settings().Port
 	if err := e.Start(); errors.Is(err, engine.ErrPortBusy) {
 		return fmt.Errorf("%w.\nClose that program, or choose another port: %s", err, a.hint("port <number>"))
@@ -26,7 +27,12 @@ func (a *app) serve([]string) error {
 		a.print("No main model is set, so every request will fail. Stop D-Router and run: %s\n", a.hint("route set main <provider/model>"))
 	}
 
-	<-a.ctx.Done()
+	var failed error
+	select {
+	case <-a.ctx.Done():
+	case err := <-e.Failures():
+		failed = fmt.Errorf("the server has stopped by itself: %w.\nStart it again: %s", err, a.hint("serve"))
+	}
 	a.print("Stopping ...\n")
 	err = e.Stop(context.Background())
 	for _, t := range tools.Status() {
@@ -35,5 +41,5 @@ func (a *app) serve([]string) error {
 				t.Name, a.hint("serve"), a.hint("tool disconnect "+t.ID))
 		}
 	}
-	return err
+	return errors.Join(failed, err)
 }

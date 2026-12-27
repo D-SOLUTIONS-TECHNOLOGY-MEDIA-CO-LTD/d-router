@@ -80,8 +80,12 @@ type result struct {
 
 func (c *cli) run(stdin string, args ...string) result {
 	c.Helper()
+	return c.runWith(c.Context(), stdin, args...)
+}
+
+func (c *cli) runWith(ctx context.Context, stdin string, args ...string) result {
 	var out, errs bytes.Buffer
-	code := run(c.Context(), c.args(args), strings.NewReader(stdin), &out, &errs)
+	code := run(ctx, c.args(args), strings.NewReader(stdin), &out, &errs)
 	return result{code, out.String(), errs.String()}
 }
 
@@ -167,6 +171,12 @@ func TestKeyOnCommandLine(t *testing.T) {
 		{"models", goodKey},
 		{"route", "set", "main", goodKey},
 		{"route", "set", "main", goodKey + "/x"},
+		{"route", "set", "main", "mine/" + goodKey},
+		{"route", "set", "main", "mine/ " + goodKey},
+		{"route", "set", "main", "mine/x", "mine/openai/" + goodKey},
+		{"route", "set", "fast", "mine/AIzaSy" + "0123456789abcdef0123456789"},
+		{"route", "set", "main", "mine/gsk_0123456789abcdef"},
+		{"route", "set", "main", "mine/dr-" + strings.Repeat("0123456789abcdef", 4)},
 		{"route", "set", goodKey},
 		{"tool", "connect", goodKey},
 		{"tool", "preview", goodKey},
@@ -184,6 +194,20 @@ func TestKeyOnCommandLine(t *testing.T) {
 	}
 	if _, err := os.Stat(c.data); err == nil {
 		t.Error("a wrong command line made the data directory")
+	}
+}
+
+// Names that begin like a key, or have many letters and digits, are still models.
+func TestModelNamesAreNotKeys(t *testing.T) {
+	for _, name := range []string{
+		"gpt-5.1-codex-max", "claude-opus-4-5-20251101", "gemini-3-pro-preview", "models/gemini-2.5-flash", "deepseek-chat",
+		"openai/gpt-oss-120b:free", "x-ai/grok-4", "xai-grok-4-fast-reasoning", "skt/ax-4.0", "skywork/skywork-r1v",
+		"rl-research/dr-tulu-8b", "dr-tulu-8b", "hf_mirror/some-model", "hf:zai-org/GLM-4.6", "accounts/fireworks/models/kimi-k2",
+		"ft:gpt-4o-mini-2024-07-18:my-org::7p4lURel", "0123456789abcdef0123456789abcdef", "task-sk-1", "AIza", "llama3.3:70b-instruct-q4_K_M",
+	} {
+		if keyInModel.MatchString(name) {
+			t.Errorf("%s is refused", name)
+		}
 	}
 }
 
@@ -462,8 +486,43 @@ func TestPortWithToolFailure(t *testing.T) {
 	r := c.run("", "port", "23456")
 	c.fails(1, r, "Codex CLI could not get the new port", "tool disconnect codex", "not in every tool")
 	c.contains(r.out, "port 23456", "Claude Code has the new port")
+	// The same command again does not hide it, and the overviews tell.
+	r = c.run("", "port", "23456")
+	c.fails(1, r, "Codex CLI could not get the new port", "not in every tool")
+	for _, command := range [][]string{{"status"}, {"tool", "list"}} {
+		out := c.ok(command...)
+		c.contains(out, "Codex CLI points to port 20777, but D-Router uses port 23456", "--secrets dev tool connect codex")
+		if strings.Contains(out, "Claude Code points") {
+			t.Errorf("%v names a tool that is right:\n%s", command, out)
+		}
+	}
 	v, err := engine.Read(c.data)
 	if err != nil || v.Settings.Port != 23456 || v.Settings.Port == config.Default().Port {
 		t.Error(fmt.Sprint(v, err))
+	}
+	// As the message says.
+	c.ok("tool", "disconnect", "codex")
+	c.ok("tool", "connect", "codex")
+	c.contains(c.ok("port", "23456"), "Codex CLI has the new port", "Claude Code has the new port")
+	if out := c.ok("status"); strings.Contains(out, "points to port") {
+		t.Errorf("after the repair:\n%s", out)
+	}
+}
+
+// After a crash between saving the port and changing the tools, the same command repairs.
+func TestPortAfterCrash(t *testing.T) {
+	c := newCLI(t)
+	path := c.write(".codex/config.toml", "model = \"o\"\n")
+	c.ok("tool", "connect", "codex")
+	before := c.read(path)
+	c.ok("port", "23456")
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.contains(c.ok("status"), "Codex CLI points to port 20777")
+	c.contains(c.ok("port", "23456"), "Codex CLI has the new port")
+	c.contains(c.read(path), "http://127.0.0.1:23456/v1")
+	if out := c.ok("tool", "list"); strings.Contains(out, "points to port") {
+		t.Errorf("after the repair:\n%s", out)
 	}
 }

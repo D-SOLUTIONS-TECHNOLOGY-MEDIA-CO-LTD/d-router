@@ -48,7 +48,9 @@ type Usage struct {
 // Store is an open database.
 type Store struct{ db *sql.DB }
 
-// Open opens or creates the database at path, readable by the owner only.
+// Open opens or creates the database at path, readable by the owner only. A process must
+// not call it for a database it has open already: on Unix, closing any file handle of the
+// database, as restrict does, drops the locks that SQLite holds in the same process.
 func Open(path string) (*Store, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -61,20 +63,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
-	dsn := url.URL{
-		Scheme:   "file",
-		Path:     filepath.ToSlash(path),
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)",
-	}
-	if filepath.VolumeName(path) != "" { // Windows: file:///C:/...
-		dsn.Path = "/" + dsn.Path
-	}
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := connect(path, "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1) // serialises writers
-
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open database %s: %w", path, err)
@@ -88,6 +80,46 @@ func Open(path string) (*Store, error) {
 		}
 	}
 	return &Store{db}, nil
+}
+
+// OpenRead opens an existing database for reading, also while it is open elsewhere in
+// this process. If there is none, or nothing is in it yet, the error is fs.ErrNotExist.
+func OpenRead(path string) (*Store, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	// Not mode=ro, which cannot read a WAL database whose -shm file is gone.
+	db, err := connect(path, "mode=rw&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		return nil, err
+	}
+	var tables int
+	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('settings', 'usage')`).Scan(&tables)
+	if err == nil && tables < 2 {
+		err = fs.ErrNotExist
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open database %s: %w", path, err)
+	}
+	return &Store{db}, nil
+}
+
+func connect(path, query string) (*sql.DB, error) {
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
+	if filepath.VolumeName(path) != "" { // Windows: file:///C:/...
+		dsn.Path = "/" + dsn.Path
+	}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // serialises writers
+	return db, nil
 }
 
 // restrict creates path if needed and sets its mode to 0600.

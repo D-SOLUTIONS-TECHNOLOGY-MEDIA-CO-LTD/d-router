@@ -35,8 +35,8 @@ func (m *Manager) Notes(id string) []Note {
 		notes = append(notes, NoteProfile)
 	}
 	h, _ := m.vault.readHeader(t.id)
-	connected, _ := t.inspect(path, h)
-	if v, err := doc.Get(t.baseURL); err == nil && !connected && localURL.MatchString(t.text(v)) {
+	port, _ := t.inspect(path, h)
+	if v, err := doc.Get(t.baseURL); err == nil && port == 0 && localURL.MatchString(t.text(v)) {
 		notes = append(notes, NoteAddressLeft)
 	}
 	return notes
