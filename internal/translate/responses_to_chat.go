@@ -345,20 +345,30 @@ func (r *responsesInput) resultIndex(id string) int {
 // defaultNamespace holds the tools that Codex calls without a namespace.
 const defaultNamespace = "functions"
 
+// maxNameLength is the longest tool name or call ID that all providers accept.
+const maxNameLength = 64
+
 // upstreamToolName joins a namespace and a tool name to a function name that all
-// providers accept. The same tool always gets the same name, so that calls in the
-// history match the declaration.
+// providers accept. It depends on these two only, so that calls in the history match
+// the declaration. The last "__" of a plain join separates the parts; names that
+// would blur this get a hash.
 func upstreamToolName(namespace, name string) string {
 	if namespace == "" || namespace == defaultNamespace {
 		return name
 	}
-	joined := strings.TrimSuffix(namespace, "__") + "__" + name
+	joined := namespace + "__" + name
 	clean := cleanName(joined)
-	if clean == joined && len(joined) <= 64 {
+	if clean == joined && len(joined) <= maxNameLength && !strings.HasPrefix(name, "_") && !strings.Contains(name, "__") {
 		return joined
 	}
-	sum := sha256.Sum256([]byte(namespace + "\x00" + name))
-	return clean[:min(len(clean), 55)] + "_" + hex.EncodeToString(sum[:4])
+	return hashedName(clean, namespace+"\x00"+name)
+}
+
+// hashedName shortens clean and appends a hash of what it stands for.
+func hashedName(clean, original string) string {
+	sum := sha256.Sum256([]byte(original))
+	hash := "_" + hex.EncodeToString(sum[:4])
+	return clean[:min(len(clean), maxNameLength-len(hash))] + hash
 }
 
 // cleanName replaces every byte that is not allowed in tool names and tool call IDs.
@@ -405,6 +415,14 @@ func (r *responsesInput) addTools(raw json.RawMessage, namespace string) error {
 			return err
 		}
 		if kind == "namespace" {
+			if description, err := t.str("description"); err != nil {
+				return err
+			} else if description != "" {
+				r.dropped["namespace.description"] = true
+			}
+			if name == defaultNamespace {
+				name = ""
+			}
 			if err := r.addTools(t["tools"], name); err != nil {
 				return err
 			}
@@ -440,7 +458,7 @@ func (r *responsesInput) addTool(t object, kind string, tool NamespacedTool) err
 	declared := chatTool{Type: "function", Function: fn}
 	previous, repeated := r.tools[fn.Name]
 	if repeated && previous != tool {
-		return invalid("tool names %q and %q cannot be told apart", clip(previous.Name), clip(tool.Name))
+		return invalid("%s and %s get the same name", previous, tool)
 	}
 	if repeated { // the later declaration of a tool counts
 		i := slices.IndexFunc(r.out.Tools, func(t chatTool) bool { return t.Function.Name == fn.Name })
@@ -456,7 +474,7 @@ func (r *responsesInput) addTool(t object, kind string, tool NamespacedTool) err
 		}
 		r.hints.CustomTools[fn.Name] = true
 	}
-	if tool.Namespace != "" && tool.Namespace != defaultNamespace {
+	if tool.Namespace != "" {
 		if r.hints.Namespaced == nil {
 			r.hints.Namespaced = map[string]NamespacedTool{}
 		}

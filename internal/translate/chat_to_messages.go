@@ -7,7 +7,9 @@ import (
 )
 
 // defaultMaxTokens is sent when the client sets no limit, which Messages requires.
-const defaultMaxTokens = "8192"
+// It leaves room for large edits: Codex never sets a limit and gives up when one is
+// reached.
+const defaultMaxTokens = "32000"
 
 type messagesRequest struct {
 	Model         string          `json:"model"`
@@ -20,6 +22,12 @@ type messagesRequest struct {
 	Stream        bool            `json:"stream,omitempty"`
 	Tools         []messagesTool  `json:"tools,omitempty"`
 	ToolChoice    *messagesChoice `json:"tool_choice,omitempty"`
+	CacheControl  cacheControl    `json:"cache_control"`
+}
+
+// cacheControl at the top level caches the prompt up to its last cacheable block.
+type cacheControl struct {
+	Type string `json:"type"`
 }
 
 type messagesTurn struct {
@@ -61,7 +69,7 @@ func chatToMessages(body []byte, model string) (Result, error) {
 	dropped.unknown(in, "model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop",
 		"stream", "stream_options", "tools", "tool_choice", "parallel_tool_calls")
 
-	out := messagesRequest{Model: model, TopP: in["top_p"]}
+	out := messagesRequest{Model: model, TopP: in["top_p"], CacheControl: cacheControl{"ephemeral"}}
 	if raw, ok := in["n"]; ok {
 		var n int
 		if json.Unmarshal(raw, &n) != nil || n != 1 {
@@ -196,7 +204,7 @@ func (r *messagesRequest) toolResult(m object, dropped drops) error {
 	if err != nil {
 		return err
 	}
-	result := toolResultBlock{Type: "tool_result", ToolUseID: cleanName(id)}
+	result := toolResultBlock{Type: "tool_result", ToolUseID: messagesCallID(id)}
 	if result.Content, err = messagesParts(m["content"], dropped); err != nil {
 		return err
 	}
@@ -225,7 +233,7 @@ func (r *messagesRequest) assistant(m object, dropped drops) error {
 	if err != nil {
 		return err
 	}
-	if refusal != "" {
+	if strings.TrimSpace(refusal) != "" {
 		content = append(content, textBlock{"text", refusal})
 	}
 	if raw, ok := m["tool_calls"]; ok {
@@ -271,9 +279,23 @@ func toolUse(raw json.RawMessage) (toolUseBlock, error) {
 		arguments = "{}"
 	}
 	if !isObject(arguments) {
-		return block, invalid("tool call arguments must be a JSON object")
+		// A bad call in the history must not make every later request fail.
+		wrapped, err := marshal(map[string]string{"arguments": arguments})
+		if err != nil {
+			return block, err
+		}
+		arguments = string(wrapped)
 	}
-	return newToolUseBlock(cleanName(id), name, []byte(arguments)), nil
+	return newToolUseBlock(messagesCallID(id), name, []byte(arguments)), nil
+}
+
+// messagesCallID returns an ID that Messages accepts. A call and its result get the
+// same one.
+func messagesCallID(id string) string {
+	if clean := cleanName(id); clean != id || len(id) > maxNameLength {
+		return hashedName(clean, id)
+	}
+	return id
 }
 
 // systemText joins the text of a system message.
@@ -293,7 +315,8 @@ func systemText(content json.RawMessage, dropped drops) (string, error) {
 	return strings.Join(texts, "\n"), nil
 }
 
-// messagesParts converts Chat content, without empty text.
+// messagesParts converts Chat content. Blank text is left out: Messages rejects it,
+// and models often write some before a tool call.
 func messagesParts(content json.RawMessage, dropped drops) ([]any, error) {
 	blocks, err := contentBlocks(content)
 	if err != nil {
@@ -308,7 +331,7 @@ func messagesParts(content json.RawMessage, dropped drops) ([]any, error) {
 			if err != nil {
 				return nil, err
 			}
-			if text != "" {
+			if strings.TrimSpace(text) != "" {
 				out = append(out, textBlock{"text", text})
 			}
 		case "image_url":

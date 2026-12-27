@@ -70,7 +70,7 @@ var codexHints = Hints{
 
 func TestResponsesToChat(t *testing.T) {
 	res := compareRequest(t, provider.Responses, provider.Chat, "responses_to_chat", "codex", []string{
-		"client_metadata", "detail", "include", "metadata", "phase", "prompt_cache_key", "reasoning", "service_tier", "store",
+		"client_metadata", "detail", "include", "metadata", "namespace.description", "phase", "prompt_cache_key", "reasoning", "service_tier", "store",
 		"strict", "summary", "tool:local_shell", "tool:web_search", "truncation", "verbosity", "web_search_call"})
 	if !reflect.DeepEqual(res.Hints, codexHints) {
 		t.Errorf("Hints = %+v", res.Hints)
@@ -137,7 +137,7 @@ func TestResponsesInvalid(t *testing.T) {
 		"text format":       {`{"model":"m","input":"a","text":{"format":{"type":"grammar"}}}`, "grammar"},
 		"tool choice":       {`{"model":"m","input":"a","tool_choice":{"type":"allowed_tools"}}`, "allowed_tools"},
 		"ambiguous tools": {`{"model":"m","input":"a","tools":[{"type":"function","name":"a__b"},
-			{"type":"namespace","name":"a","tools":[{"type":"function","name":"b"}]}]}`, "told apart"},
+			{"type":"namespace","name":"a","tools":[{"type":"function","name":"b"}]}]}`, `tool "b" in namespace "a"`},
 	} {
 		_, err := Request(provider.Responses, provider.Chat, []byte(c.body), "up")
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "private") {
@@ -168,15 +168,47 @@ func TestResponsesToolChoice(t *testing.T) {
 func TestUpstreamToolName(t *testing.T) {
 	long := strings.Repeat("n", 60)
 	for _, c := range []struct{ namespace, name, want string }{
-		{"", "f", "f"}, {"functions", "f", "f"}, {"mcp__a", "f", "mcp__a__f"}, {"mcp__a__", "f", "mcp__a__f"},
+		{"", "f", "f"}, {"functions", "f", "f"}, {"mcp__a", "f", "mcp__a__f"}, {"mcp__a__b", "c", "mcp__a__b__c"},
 	} {
 		if got := upstreamToolName(c.namespace, c.name); got != c.want {
 			t.Errorf("%s, %s: %s", c.namespace, c.name, got)
 		}
 	}
+	// Joined without care, each group would give one name.
+	for _, group := range [][]NamespacedTool{
+		{{"mcp__a__b", "c"}, {"mcp__a", "b__c"}, {"mcp", "a__b__c"}},
+		{{"a", "_b"}, {"a_", "b"}},
+		{{"mcp__a", "f"}, {"mcp__a__", "f"}},
+	} {
+		seen := map[string]bool{}
+		for _, tool := range group {
+			seen[upstreamToolName(tool.Namespace, tool.Name)] = true
+		}
+		if len(seen) != len(group) {
+			t.Errorf("%v: names = %v", group, seen)
+		}
+	}
 	a, b := upstreamToolName("space a", long+"1"), upstreamToolName("space a", long+"2")
 	if a == b || len(a) != 64 || cleanName(a) != a || a != upstreamToolName("space a", long+"1") {
 		t.Errorf("long names: %s, %s", a, b)
+	}
+}
+
+func TestNamespaceNames(t *testing.T) {
+	res, err := Request(provider.Responses, provider.Chat, []byte(`{"model":"m",
+		"input":[{"role":"user","content":"a"},{"type":"function_call","call_id":"c","namespace":"mcp__a","name":"b__c","arguments":"{}"}],
+		"tools":[{"type":"function","name":"f"},{"type":"namespace","name":"functions","tools":[{"type":"function","name":"f"}]},
+			{"type":"namespace","name":"mcp__a","tools":[{"type":"function","name":"b__c"}]},
+			{"type":"namespace","name":"mcp__a__b","tools":[{"type":"function","name":"c"}]}]}`), "up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashed := upstreamToolName("mcp__a", "b__c")
+	if want := (map[string]NamespacedTool{hashed: {"mcp__a", "b__c"}, "mcp__a__b__c": {"mcp__a__b", "c"}}); !reflect.DeepEqual(res.Hints.Namespaced, want) {
+		t.Errorf("Namespaced = %v", res.Hints.Namespaced)
+	}
+	if n := len(decode(t, res.Body).(map[string]any)["tools"].([]any)); n != 3 || strings.Count(string(res.Body), `"`+hashed+`"`) != 2 {
+		t.Errorf("body = %s", res.Body)
 	}
 }
 

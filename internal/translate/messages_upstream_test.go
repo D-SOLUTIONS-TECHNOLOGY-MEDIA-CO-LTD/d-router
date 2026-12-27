@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -19,7 +20,7 @@ func TestChatToMessagesRequest(t *testing.T) {
 func TestChatToMessagesOptions(t *testing.T) {
 	const tool = `,"tools":[{"type":"function","function":{"name":"f"}}]`
 	for _, c := range []struct{ in, key, want string }{
-		{``, "max_tokens", `8192`},
+		{``, "max_tokens", `32000`},
 		{`,"max_tokens":5`, "max_tokens", `5`},
 		{`,"temperature":0.3`, "temperature", `0.3`},
 		{`,"stop":["a"," "]`, "stop_sequences", `["a"]`},
@@ -58,8 +59,6 @@ func TestChatToMessagesInvalid(t *testing.T) {
 		"n":                    with(`"n":2`),
 		"no messages":          `{"model":"m"}`,
 		"only system":          `{"model":"m","messages":[{"role":"system","content":"private"}]}`,
-		"arguments truncated":  call(`"{\"private\":"`),
-		"arguments an array":   call(`"[\"private\"]"`),
 		"arguments not string": call(`{"private":1}`),
 		"legacy function call": msg(`{"role":"assistant","function_call":{"name":"private"}}`),
 		"function role":        msg(`{"role":"function","content":"private"}`),
@@ -75,6 +74,74 @@ func TestChatToMessagesInvalid(t *testing.T) {
 		if !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "private") {
 			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+func messagesTurns(t *testing.T, messages string) any {
+	t.Helper()
+	res, err := Request(provider.Chat, provider.Messages, []byte(`{"model":"m","messages":[`+messages+`]}`), "up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decode(t, res.Body).(map[string]any)["messages"]
+}
+
+// Models write blank text before tool calls, and clients send it back.
+func TestBlankTextIsSkipped(t *testing.T) {
+	const blank = `{"type":"text","text":" \n"}`
+	res, err := Request(provider.Chat, provider.Messages, []byte(`{"model":"m","messages":[
+		{"role":"system","content":"\n"},{"role":"system","content":[`+blank+`]},
+		{"role":"user","content":[`+blank+`,{"type":"text","text":" a "}]},
+		{"role":"assistant","content":"\n\n","refusal":" ","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c","content":"\n"},
+		{"role":"assistant","content":"\n\n"},
+		{"role":"user","content":"\t"},{"role":"user","content":"b"}]}`), "up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"model":"up","max_tokens":32000,"cache_control":{"type":"ephemeral"},"messages":[
+		{"role":"user","content":[{"type":"text","text":" a "}]},
+		{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"f","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"c"},{"type":"text","text":"b"}]}]}`
+	if !reflect.DeepEqual(decode(t, res.Body), decode(t, []byte(want))) {
+		t.Errorf("body = %s", res.Body)
+	}
+	if _, err := Request(provider.Chat, provider.Messages, []byte(`{"messages":[{"role":"user","content":"\n"}]}`), "up"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("nothing left: err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestInvalidArgumentsInHistory(t *testing.T) {
+	for arguments, want := range map[string]string{
+		`{"n":12345678901234567890}`: `{"n":12345678901234567890}`,
+		` `:                          `{}`,
+		`{"a":`:                      `{"arguments":"{\"a\":"}`,
+		`[1]`:                        `{"arguments":"[1]"}`,
+		"rm <x>\n":                   `{"arguments":"rm <x>\n"}`,
+	} {
+		quoted, _ := json.Marshal(arguments)
+		got := messagesTurns(t, `{"role":"assistant","tool_calls":[{"id":"c","function":{"name":"f","arguments":`+string(quoted)+`}}]}`)
+		turns := decode(t, []byte(`[{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"f","input":`+want+`}]}]`))
+		if !reflect.DeepEqual(got, turns) {
+			t.Errorf("%q: messages = %v", arguments, got)
+		}
+	}
+}
+
+func TestToolCallIDs(t *testing.T) {
+	long := strings.Repeat("a", 80)
+	seen := map[string]bool{}
+	for _, id := range []string{"x_1", "x.1", "x:1", long + "1", long + "2", long + ".1"} {
+		turns := messagesTurns(t, `{"role":"assistant","tool_calls":[{"id":"`+id+`","function":{"name":"f"}}]},{"role":"tool","tool_call_id":"`+id+`","content":"r"}`).([]any)
+		block := func(i int) map[string]any { return turns[i].(map[string]any)["content"].([]any)[0].(map[string]any) }
+		got := block(0)["id"].(string)
+		if got != block(1)["tool_use_id"] || seen[got] || len(got) > 64 || cleanName(got) != got {
+			t.Errorf("%s: call %s, result %v", id, got, block(1)["tool_use_id"])
+		}
+		seen[got] = true
+	}
+	if !seen["x_1"] {
+		t.Error("a valid ID was changed")
 	}
 }
 

@@ -21,7 +21,7 @@ func TestResponsesOverMessages(t *testing.T) {
 			{"type":"custom_tool_call","call_id":"b","name":"patch","input":"x\ny"},
 			{"type":"function_call_output","call_id":"b","output":"B"},
 			{"type":"function_call_output","call_id":"a","output":[{"type":"input_text","text":"A"},{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`
-	const want = `{"model":"up","stream":true,"max_tokens":8192,"system":"Be brief.","tool_choice":{"type":"auto"},
+	const want = `{"model":"up","stream":true,"max_tokens":32000,"cache_control":{"type":"ephemeral"},"system":"Be brief.","tool_choice":{"type":"auto"},
 		"tools":[{"name":"run","input_schema":{"type":"object"}},
 			{"name":"patch","description":"Edit\n\nThe input must match this lark grammar:\nstart: x",
 				"input_schema":{"type":"object","properties":{"input":{"type":"string"}},"required":["input"],"additionalProperties":false}}],
@@ -117,7 +117,7 @@ func TestChainedStreamEnds(t *testing.T) {
 func TestChainErrors(t *testing.T) {
 	// Either half may reject the request.
 	for _, body := range []string{`{"input":"a","previous_response_id":"r"}`,
-		`{"input":[{"type":"function_call","call_id":"a","name":"f","arguments":"[]"}]}`} {
+		`{"input":[{"role":"user","content":[{"type":"input_image","image_url":"ftp://x"}]}]}`} {
 		if _, err := Request(provider.Responses, provider.Messages, []byte(body), "up"); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: err = %v", body, err)
 		}

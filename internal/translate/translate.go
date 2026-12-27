@@ -22,6 +22,13 @@ type Hints struct {
 // NamespacedTool is the client's name for a tool.
 type NamespacedTool struct{ Namespace, Name string }
 
+func (t NamespacedTool) String() string {
+	if t.Namespace == "" {
+		return fmt.Sprintf("tool %q without a namespace", clip(t.Name))
+	}
+	return fmt.Sprintf("tool %q in namespace %q", clip(t.Name), clip(t.Namespace))
+}
+
 // Result is a translated request.
 type Result struct {
 	Body    []byte
