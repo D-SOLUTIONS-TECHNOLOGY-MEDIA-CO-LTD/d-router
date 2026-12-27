@@ -24,7 +24,7 @@ check A8 "0.0.2 runs" "wait_for 60 is version 0.0.2"
 echo "after $((SECONDS - begin)) s"
 check A8 "same path $path" "is version 0.0.2 && is path '$path'"
 check A8 "the signature is valid" "is version 0.0.2 && codesign --verify --deep --strict $app"
-check A8 "the secret is still there" "[ \"$(curl -s -m 10 "$url/do/keychain-get?name=update")\" = kept ]"
+check A8 "the secret is still there" "is version 0.0.2 && [ \"$(curl -s -m 10 "$url/do/keychain-get?name=update")\" = kept ]"
 post "keychain-delete?name=update"
 stop; stop_files
 
