@@ -37,7 +37,8 @@ func TestTry(t *testing.T) {
 		if err != nil || got.Ref != ref(c.want) || got.Switched != c.switched || got.Duration <= 0 {
 			t.Errorf("%s: %+v, %v", c.name, got, err)
 		}
-		if u := f.usage(); len(u) != 1 || u[0].Tool != "d-router" {
+		eventually(t, "the usage record", func() bool { return len(f.usage()) == 1 })
+		if u := f.usage(); u[0].Tool != "d-router" {
 			t.Errorf("%s: usage %+v", c.name, u)
 		}
 	}
