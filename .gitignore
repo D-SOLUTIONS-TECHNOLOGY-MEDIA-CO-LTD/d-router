@@ -1,0 +1,12 @@
+# Build output
+/drouter
+/drouter.exe
+/bin/
+/dist/
+*.test
+*.out
+
+# Local agent working files
+.superpowers/
+
+.DS_Store
