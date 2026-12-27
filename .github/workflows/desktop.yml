@@ -56,6 +56,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: desktop
@@ -67,7 +68,43 @@ jobs:
           cache-dependency-path: desktop/go.sum
       - run: go vet ./...
       - run: go test -race ./...
-      - run: go build -tags production -o /tmp/drouter .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/web/package-lock.json
+      - run: build/package.sh 0.0.${{ github.run_number }}
+      - run: build/smoke.sh bin/*.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: D-Router-macos
+          path: desktop/bin/*.dmg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: desktop/bin/smoke
+
+  flow:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run flow
 
   screens:
     runs-on: ubuntu-latest

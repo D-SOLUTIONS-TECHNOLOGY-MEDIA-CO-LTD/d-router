@@ -3,7 +3,7 @@ import type { Client, View } from "../api/client";
 import type { Screen } from "../App";
 import { useLanguage } from "../i18n";
 import { ModelsEditor, Route, stations } from "../models";
-import { Mode, MoveNotice } from "../toolparts";
+import { Mode, MoveNotice, Stopped } from "../toolparts";
 import { Button, Notice, ProblemNotice, useAction } from "../ui";
 import { Autostart } from "./Welcome";
 
@@ -71,13 +71,7 @@ function Trouble({ client, view, onEdit, go }: { client: Client; view: View; onE
   const { t } = useLanguage();
   const { busy, problem, run } = useAction();
   if (problem) return <ProblemNotice problem={problem} />;
-  if (view.phase === "port_busy" || view.phase === "failed")
-    return (
-      <Notice tone="stop" title={t(`phase.${view.phase}`, { port: view.port })} detail={view.problem?.detail}
-        action={<Button small busy={busy} onClick={() => run(() => client.retry())}>{t("common.retry")}</Button>}>
-        {t(`phase.${view.phase}.do`)}
-      </Notice>
-    );
+  if (view.phase === "port_busy" || view.phase === "failed") return <Stopped client={client} view={view} />;
   if (!view.inPlace) return <MoveNotice client={client} />;
   if (view.providers.length === 0)
     return <Notice tone="stop" title={t("home.noModel")} action={<Button small kind={view.phase === "paused" ? "navy" : "primary"} onClick={() => go("providers")}>{t("home.addProvider")}</Button>}>{t("provider.none")}</Notice>;

@@ -7,6 +7,7 @@
     "build": "vite build",
     "check": "tsc --noEmit && vitest run",
     "screens": "playwright test screens",
+    "flow": "bash e2e/flow.sh",
     "preview": "vite build -c vite.preview.config.ts"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@playwright/test": "1.63.0",
     "@testing-library/react": "16.3.3",
+    "@types/node": "22.20.8",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",

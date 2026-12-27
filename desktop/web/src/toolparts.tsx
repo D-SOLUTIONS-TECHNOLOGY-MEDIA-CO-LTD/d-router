@@ -75,6 +75,20 @@ export function Mode({ tool, busy, onChange }: { tool: ToolView; busy?: boolean;
   );
 }
 
+/** Stopped says why no tool can reach D-Router. */
+export function Stopped({ client, view }: { client: Client; view: View }) {
+  const { t } = useLanguage();
+  const { busy, problem, run } = useAction();
+  if (view.phase !== "port_busy" && view.phase !== "failed") return null;
+  if (problem) return <ProblemNotice problem={problem} />;
+  return (
+    <Notice tone="stop" title={t(`phase.${view.phase}`, { port: view.port })} detail={view.problem?.detail}
+      action={<Button small busy={busy} onClick={() => run(() => client.retry())}>{t("common.retry")}</Button>}>
+      {t(`phase.${view.phase}.do`)}
+    </Notice>
+  );
+}
+
 export function MoveNotice({ client }: { client: Client }) {
   const { t } = useLanguage();
   const { busy, problem, run } = useAction();

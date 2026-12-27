@@ -3,7 +3,7 @@ import type { Client, ModelRef, TrialView, View } from "../api/client";
 import { useLanguage, type Key } from "../i18n";
 import { KeyForm } from "../keyform";
 import { Loading, ModelSelect, providerName, useModels } from "../models";
-import { Changes, Consequences, MoveNotice } from "../toolparts";
+import { Changes, Consequences, MoveNotice, Stopped } from "../toolparts";
 import { Button, Notice, ProblemNotice, useAction, useFocusOnMount } from "../ui";
 
 type Step = 1 | 2 | 3;
@@ -20,6 +20,7 @@ export function Welcome({ client, view }: { client: Client; view: View }) {
         <span className="track" aria-hidden="true">{[1, 2, 3].map((n) => <i key={n} className={n <= step ? "on" : ""} />)}</span>
       </p>
       <Heading key={step} step={step} />
+      <Stopped client={client} view={view} />
       {step === 1 && <Provider client={client} view={view} onNext={() => setStep(2)} />}
       {step === 2 && <Tools client={client} view={view} onNext={() => setStep(3)} />}
       {step === 3 && <Trial client={client} view={view} onBack={() => setStep(1)} />}
