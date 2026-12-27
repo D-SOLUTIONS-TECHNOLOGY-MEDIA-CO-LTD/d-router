@@ -55,12 +55,14 @@ type endpoint struct {
 	serve  func(*handler, *reply, *http.Request, provider.Format)
 }
 
+const modelsPath = "/v1/models"
+
 var endpoints = map[string]endpoint{
 	"/v1/messages":              {http.MethodPost, provider.Messages, (*handler).call},
 	"/v1/messages/count_tokens": {http.MethodPost, provider.Messages, (*handler).countTokens},
 	"/v1/chat/completions":      {http.MethodPost, provider.Chat, (*handler).call},
 	"/v1/responses":             {http.MethodPost, provider.Responses, (*handler).call},
-	"/v1/models":                {http.MethodGet, provider.Chat, (*handler).models},
+	modelsPath:                  {http.MethodGet, provider.Chat, (*handler).models},
 }
 
 func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -68,6 +70,8 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	e, known := endpoints[r.URL.Path]
 	if !known {
 		e.format = formatOf(r.URL.Path)
+	} else if r.URL.Path == modelsPath && wantsMessages(r) {
+		e.format = provider.Messages
 	}
 	defer h.recover(w, e.format)
 
@@ -91,6 +95,9 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		e.serve(h, w, r, e.format)
 	}
 }
+
+// wantsMessages tells the two APIs with a model list apart.
+func wantsMessages(r *http.Request) bool { return r.Header.Get("Anthropic-Version") != "" }
 
 // formatOf chooses the error shape for a path that is no endpoint.
 func formatOf(path string) provider.Format {

@@ -87,6 +87,8 @@ func (w *work) close() <-chan struct{} {
 	return w.done
 }
 
+// serve makes a new server on ln the current one and returns the former one, whose
+// port is free then. The caller drains it.
 func (e *Engine) serve(ln net.Listener) *instance {
 	ctx, cancel := context.WithCancel(context.Background())
 	i := &instance{listener: ln, cancel: cancel, work: work{done: make(chan struct{})}}
@@ -116,6 +118,7 @@ func (e *Engine) serve(ln net.Listener) *instance {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ErrorLog:          slog.NewLogLogger(slog.DiscardHandler, slog.LevelError), // could quote a request
 	}
+	old := e.replace(i) // before it can fail
 	go func() {
 		err := i.server.Serve(ln)
 		e.mu.Lock()
@@ -127,10 +130,17 @@ func (e *Engine) serve(ln net.Listener) *instance {
 		e.mu.Unlock()
 		if unexpected {
 			e.log.Error("the server has stopped", "error", err)
-			_ = e.drain(context.Background(), i)
+			e.drainAlone(i)
 		}
 	}()
-	return i
+	return old
+}
+
+// drainAlone is drain for a server that nobody waits for.
+func (e *Engine) drainAlone(i *instance) {
+	if err := e.drain(context.Background(), i); err != nil {
+		e.log.Error("a former server did not end cleanly", "error", err)
+	}
 }
 
 // drain waits for the requests of a former server, within the limit, and then closes
@@ -156,8 +166,25 @@ func (e *Engine) drain(ctx context.Context, i *instance) error {
 	return err
 }
 
-// replace makes i the current server, or none, and returns the former one, whose
-// port is free then. The caller drains it.
+// lock takes life, unless it is busy until ctx is done.
+func (e *Engine) lock(ctx context.Context) error {
+	select {
+	case e.life <- struct{}{}: // also if ctx is done already
+		return nil
+	default:
+	}
+	select {
+	case e.life <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *Engine) unlock() { <-e.life }
+
+// replace makes i the current server, or none, and closes the port of the former
+// one, which it returns.
 func (e *Engine) replace(i *instance) *instance {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -173,8 +200,8 @@ func (e *Engine) replace(i *instance) *instance {
 // Start begins to listen on the port of the settings. If that is taken the error is
 // ErrPortBusy; another port is never chosen.
 func (e *Engine) Start() error {
-	e.life.Lock()
-	defer e.life.Unlock()
+	_ = e.lock(context.Background())
+	defer e.unlock()
 	e.mu.Lock()
 	closed, running, port := e.closed, e.current != nil, e.settings.Port
 	e.mu.Unlock()
@@ -188,16 +215,19 @@ func (e *Engine) Start() error {
 	if err != nil {
 		return err
 	}
-	e.replace(e.serve(ln))
+	e.serve(ln)
 	e.log.Info("server started", "port", port)
 	return nil
 }
 
 // Stop lets running requests end for up to 10 seconds, or until ctx is done, and
-// then cancels them. Their usage has been recorded when it returns.
+// then cancels them. Their usage has been recorded when it returns. If ctx is done
+// while another Stop is still at work, that one goes on and the error is that of ctx.
 func (e *Engine) Stop(ctx context.Context) error {
-	e.life.Lock()
-	defer e.life.Unlock()
+	if err := e.lock(ctx); err != nil {
+		return err
+	}
+	defer e.unlock()
 	return e.stop(ctx)
 }
 
@@ -224,8 +254,8 @@ func (e *Engine) stop(ctx context.Context) error {
 // SetPort changes the port. A running server moves to it at once, while requests on
 // the old port may end. If the new port cannot be used, nothing changes.
 func (e *Engine) SetPort(port int) error {
-	e.life.Lock()
-	defer e.life.Unlock()
+	_ = e.lock(context.Background())
+	defer e.unlock()
 	e.edit.Lock()
 	defer e.edit.Unlock()
 	next := e.Settings()
@@ -252,9 +282,10 @@ func (e *Engine) SetPort(port int) error {
 		ln.Close()
 		return err
 	}
+	old := e.serve(ln)
 	e.log.Info("server moved", "port", port)
-	if old := e.replace(e.serve(ln)); old != nil {
-		go e.drain(context.Background(), old)
+	if old != nil {
+		go e.drainAlone(old)
 	}
 	return nil
 }

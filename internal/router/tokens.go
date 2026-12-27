@@ -46,7 +46,7 @@ func (r *Router) CountTokens(ctx context.Context, body []byte, model string, h h
 
 // countUpstream returns the provider's answer, or nil if there is none.
 func (r *Router) countUpstream(ctx context.Context, settings config.Settings, ref config.ModelRef, body []byte, h http.Header) []byte {
-	_, def, failed := lookup(settings, ref.Provider)
+	configured, def, failed := lookup(settings, ref.Provider)
 	if failed != nil || def.CountTokensURL == "" {
 		return nil
 	}
@@ -54,7 +54,7 @@ func (r *Router) countUpstream(ctx context.Context, settings config.Settings, re
 	if err != nil {
 		return nil
 	}
-	key, failed := r.key(ref.Provider)
+	key, failed := r.key(configured)
 	if failed != nil {
 		return nil
 	}

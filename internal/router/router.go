@@ -58,11 +58,15 @@ type Sink interface {
 	Body([]byte) error
 }
 
-// Deps is what a Router works with. Settings is read once per call. HTTP, Now and
-// Reasoning may be nil.
+// Deps is what a Router works with. Settings is read once per call. Key, HTTP, Now
+// and Reasoning may be nil.
 type Deps struct {
-	Settings  func() config.Settings
-	Secrets   secrets.Store
+	Settings func() config.Settings
+	Secrets  secrets.Store
+	// Key returns the API key for a provider as the call knows it, or
+	// ErrProviderChanged if the key now belongs to another address. Without it the key
+	// is taken from Secrets.
+	Key       func(config.Provider) (string, error)
 	HTTP      *http.Client
 	Now       func() time.Time
 	Reasoning *translate.ReasoningCache

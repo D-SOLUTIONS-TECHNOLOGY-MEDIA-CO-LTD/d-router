@@ -28,6 +28,10 @@ const (
 // ErrInterrupted reports a response that broke after content was sent.
 var ErrInterrupted = errors.New("the response was interrupted")
 
+// ErrProviderChanged is for Deps.Key: the provider was removed, or has got another
+// preset or address, since the call began.
+var ErrProviderChanged = errors.New("the provider was changed")
+
 // UnknownModelError reports a model name that is not set up (HTTP 404).
 type UnknownModelError struct {
 	Model string

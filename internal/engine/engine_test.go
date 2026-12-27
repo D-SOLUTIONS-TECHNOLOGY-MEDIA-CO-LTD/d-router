@@ -152,10 +152,13 @@ func TestAddProvider(t *testing.T) {
 	}
 	f.route("up/m")
 
-	// An update keeps the position, the routes and, without a new one, the key.
+	// An update keeps the position and the routes.
 	other := upstream(t, answer)
-	p.BaseURL = other + " "
-	if err := f.AddProvider(t.Context(), p, ""); err != nil {
+	p.BaseURL = other + "/ "
+	if err := f.AddProvider(t.Context(), p, providerKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddProvider(t.Context(), p, ""); err != nil { // with the stored key
 		t.Fatal(err)
 	}
 	got := f.Settings()
@@ -165,23 +168,6 @@ func TestAddProvider(t *testing.T) {
 	wantErr(t, f.AddProvider(t.Context(), p, "sk-wrong"), provider.ErrBadKey)
 	if key() != providerKey {
 		t.Error("a rejected key was saved")
-	}
-}
-
-// The key must not change between the check and the saving.
-func TestKeyChangedDuringUpdate(t *testing.T) {
-	f := newFixture(t)
-	p := config.Provider{ID: "up", Preset: "custom", BaseURL: upstream(t, answer)}
-	f.add(p.ID, p.BaseURL)
-	before := f.Settings()
-	p.BaseURL = serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.secrets.Set(secrets.ProviderKey("up"), "sk-newer")
-	}))
-	if f.AddProvider(t.Context(), p, "") == nil {
-		t.Error("a key that was not checked is used")
-	}
-	if got := f.Settings(); !reflect.DeepEqual(got, before) {
-		t.Errorf("settings changed: %+v", got)
 	}
 }
 

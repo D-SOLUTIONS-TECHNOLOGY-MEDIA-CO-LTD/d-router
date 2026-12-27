@@ -58,7 +58,7 @@ func (a *attempt) run(ctx context.Context, settings config.Settings) (*failure, 
 		return &failure{reason: "format not supported"}, nil
 	}
 	a.hints, a.dropped = translated.Hints, translated.Dropped
-	if a.key, failed = a.router.key(a.ref.Provider); failed != nil {
+	if a.key, failed = a.router.key(configured); failed != nil {
 		return failed, nil
 	}
 
@@ -103,8 +103,15 @@ func chooseFormat(d provider.Definition, client provider.Format) (provider.Forma
 
 // key returns the API key of a provider. It is empty for a local server that needs
 // none.
-func (r *Router) key(providerID string) (string, *failure) {
-	key, err := r.deps.Secrets.Get(secrets.ProviderKey(providerID))
+func (r *Router) key(p config.Provider) (string, *failure) {
+	read := r.deps.Key
+	if read == nil {
+		read = func(p config.Provider) (string, error) { return r.deps.Secrets.Get(secrets.ProviderKey(p.ID)) }
+	}
+	key, err := read(p)
+	if errors.Is(err, ErrProviderChanged) {
+		return "", &failure{reason: "provider was changed"}
+	}
 	if errors.Is(err, secrets.ErrNotFound) {
 		return "", &failure{reason: "no API key", state: StateCheckKey}
 	}

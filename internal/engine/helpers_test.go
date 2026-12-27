@@ -53,6 +53,7 @@ type failing struct {
 	mu          sync.Mutex
 	get, delete error
 	onSet       func()
+	onGet       func(name string) // called after the value was read
 }
 
 func (f *failing) fault(get, del error) {
@@ -63,11 +64,16 @@ func (f *failing) fault(get, del error) {
 
 func (f *failing) Get(name string) (string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.get != nil {
-		return "", f.get
+	fault, onGet := f.get, f.onGet
+	f.mu.Unlock()
+	if fault != nil {
+		return "", fault
 	}
-	return f.Store.Get(name)
+	value, err := f.Store.Get(name)
+	if onGet != nil {
+		onGet(name)
+	}
+	return value, err
 }
 
 func (f *failing) Set(name, value string) error {

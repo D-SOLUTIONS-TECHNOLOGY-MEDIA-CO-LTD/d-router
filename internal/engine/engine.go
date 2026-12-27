@@ -62,12 +62,14 @@ type Engine struct {
 	paused   atomic.Bool
 
 	// Locks are taken in this order.
-	life   sync.Mutex // starting, stopping, changing the port
-	edit   sync.Mutex // changing the settings or provider keys
-	mu     sync.Mutex // the fields below, never held for long
+	life   chan struct{} // holds a value while starting, stopping, changing the port
+	edit   sync.Mutex    // changing the settings or provider keys
+	mu     sync.Mutex    // the fields below, never held for long
 	closed bool
 	// settings is replaced as a whole.
 	settings config.Settings
+	version  int                // rises when the settings or moving change
+	moving   map[string]bool    // provider IDs whose key may not fit their address
 	current  *instance          // nil when stopped
 	draining map[*instance]bool // former ones that still have requests
 
@@ -114,10 +116,11 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 
 	e := &Engine{
 		hooks: h, store: db, secrets: o.Secrets, client: o.HTTP, log: o.Log, localKey: localKey,
+		life: make(chan struct{}, 1), moving: map[string]bool{},
 		settings: settings, draining: map[*instance]bool{}, quit: make(chan struct{}),
 	}
 	e.router = router.New(router.Deps{
-		Settings: e.Settings, Secrets: o.Secrets, HTTP: o.HTTP,
+		Settings: e.Settings, Secrets: o.Secrets, Key: e.keyFor, HTTP: o.HTTP,
 		Reasoning: translate.NewReasoningCache(reasoningTTL, reasoningSize, time.Now),
 	})
 	e.prune()
@@ -201,8 +204,8 @@ func (e *Engine) Usage(since time.Time) ([]store.Usage, error) { return e.store.
 
 // Close stops the server if it runs, and closes the database.
 func (e *Engine) Close() error {
-	e.life.Lock()
-	defer e.life.Unlock()
+	_ = e.lock(context.Background())
+	defer e.unlock()
 	e.mu.Lock()
 	closed := e.closed
 	e.closed = true

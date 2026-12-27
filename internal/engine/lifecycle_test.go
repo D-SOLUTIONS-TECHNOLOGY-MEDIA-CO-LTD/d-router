@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -183,6 +184,77 @@ func TestStopWaitsForStream(t *testing.T) {
 	}
 	if u := f.usage(); len(u) != 1 || u[0].Status != 200 {
 		t.Errorf("usage %+v", u)
+	}
+}
+
+func TestStopBehindAnotherStop(t *testing.T) {
+	f := newFixture(t)
+	h, release, _ := waiting()
+	f.add("up", upstream(t, h))
+	f.route("up/m")
+	f.start()
+	f.stream()
+	stopped := make(chan error, 1)
+	go func() { stopped <- f.Stop(context.Background()) }()
+	eventually(t, "stopping", func() bool { return !f.Status().Running })
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	wantErr(t, f.Stop(ctx), context.DeadlineExceeded)
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("waited %v", d)
+	}
+	release()
+	if err := <-stopped; err != nil {
+		t.Error(err)
+	}
+}
+
+// Everything at once, for the race detector.
+func TestParallelUse(t *testing.T) {
+	f := newFixture(t, func(h *hooks) { h.stopLimit = 100 * time.Millisecond })
+	url := upstream(t, answer)
+	f.add("up", url)
+	f.route("up/m")
+	f.start()
+	base := "http://" + f.address()
+	end := time.Now().Add(300 * time.Millisecond)
+	var wg sync.WaitGroup
+	for _, act := range []func(n int){
+		func(int) { f.Start() },
+		func(int) { f.Stop(t.Context()) },
+		func(n int) { f.SetPort(20000 + n%100) },
+		func(int) { f.AddProvider(t.Context(), custom("other", url), providerKey) },
+		func(int) { f.RemoveProvider("other") },
+		func(int) { f.SetRoutes(refs("up/m", "other/m"), nil, nil) },
+		func(n int) { f.SetPaused(n%2 == 0); f.Status(); f.Settings() },
+		func(int) {
+			f.mu.Lock()
+			if f.current != nil {
+				base = "http://" + f.current.listener.Addr().String()
+			}
+			f.mu.Unlock()
+			r, _ := http.NewRequest("POST", base+"/v1/chat/completions", strings.NewReader(chatRequest))
+			r.Header.Set("x-api-key", f.LocalKey())
+			if resp, err := http.DefaultClient.Do(r); err == nil {
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		},
+	} {
+		wg.Go(func() {
+			for n := 0; time.Now().Before(end); n++ {
+				act(n)
+			}
+		})
+	}
+	time.Sleep(time.Until(end) * 9 / 10)
+	if err := f.Close(); err != nil { // in the middle of it
+		t.Error(err)
+	}
+	wg.Wait()
+	if f.Status().Running || f.Start() == nil {
+		t.Error("the engine runs after Close")
 	}
 }
 

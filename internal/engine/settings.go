@@ -10,6 +10,7 @@ import (
 
 	"drouter/internal/config"
 	"drouter/internal/provider"
+	"drouter/internal/router"
 	"drouter/internal/secrets"
 )
 
@@ -28,9 +29,9 @@ func clone(s config.Settings) config.Settings {
 	return s
 }
 
-// commit changes the settings if the result is valid and can be saved. The caller
-// holds edit.
-func (e *Engine) commit(change func(*config.Settings)) error {
+// commit changes the settings if the result is valid and can be saved. The keys of
+// the providers in settled fit their addresses from then on. The caller holds edit.
+func (e *Engine) commit(change func(*config.Settings), settled ...string) error {
 	next := e.Settings()
 	change(&next)
 	if err := next.Validate(); err != nil {
@@ -42,7 +43,56 @@ func (e *Engine) commit(change func(*config.Settings)) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.settings = next
+	e.version++
+	for _, id := range settled {
+		delete(e.moving, id)
+	}
 	return nil
+}
+
+// setMoving marks a provider whose key and address do not change together.
+func (e *Engine) setMoving(id string, moving bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.version++
+	if moving {
+		e.moving[id] = true
+	} else {
+		delete(e.moving, id)
+	}
+}
+
+// configured returns the provider with this ID, whether there is one, and whether it
+// is marked as moving.
+func (e *Engine) configured(id string) (p config.Provider, found, moving bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if i := slices.IndexFunc(e.settings.Providers, func(p config.Provider) bool { return p.ID == id }); i >= 0 {
+		return e.settings.Providers[i], true, e.moving[id]
+	}
+	return config.Provider{}, false, false
+}
+
+// keyFor is how the router reads a key. It returns one only if p is still set up like
+// that, so a key never goes to an address it was not given for. No lock is held while
+// the keychain is read, which can take long; if something changed meanwhile, the key
+// is read again.
+func (e *Engine) keyFor(p config.Provider) (string, error) {
+	version := func() int {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.version
+	}
+	for {
+		before := version()
+		if now, found, moving := e.configured(p.ID); !found || moving || now != p {
+			return "", router.ErrProviderChanged
+		}
+		key, err := e.secrets.Get(secrets.ProviderKey(p.ID))
+		if version() == before {
+			return key, err
+		}
+	}
 }
 
 // put adds p, or replaces the provider with its ID.
@@ -84,11 +134,36 @@ func (e *Engine) setProviderKey(id string, key storedKey) error {
 	return nil
 }
 
+// reusable is what an update without a key relies on.
+type reusable struct {
+	provider config.Provider
+	found    bool
+	key      storedKey
+}
+
+// reuse returns the stored key for an update of p without one. A key that was left
+// behind by a removed provider is not used, nor is one given for another address.
+func (e *Engine) reuse(p config.Provider) (reusable, error) {
+	now, found, moving := e.configured(p.ID)
+	if !found {
+		return reusable{}, nil
+	}
+	key, err := e.providerKey(p.ID)
+	if err != nil {
+		return reusable{}, err
+	}
+	if key.value != "" && (moving || now != p) {
+		return reusable{}, errors.New("enter the API key again: the stored one was given for another address")
+	}
+	return reusable{now, true, key}, nil
+}
+
 // AddProvider checks the key with the provider and saves both. A known ID changes
-// that provider; an empty key then means the stored one. A custom provider may have
-// no key. Nothing is saved if the check fails.
+// that provider; an empty key then means the stored one, unless the preset or the
+// address changes. A custom provider may have no key. Nothing is saved if the check
+// fails.
 func (e *Engine) AddProvider(ctx context.Context, p config.Provider, key string) error {
-	p.BaseURL = strings.TrimSpace(p.BaseURL)
+	p.BaseURL = strings.TrimSuffix(strings.TrimSpace(p.BaseURL), "/")
 	if p.Preset != provider.PresetCustom {
 		p.BaseURL = "" // not used
 	}
@@ -102,17 +177,21 @@ func (e *Engine) AddProvider(ctx context.Context, p config.Provider, key string)
 		return err
 	}
 
-	before, err := e.providerKey(p.ID)
-	if err != nil {
-		return err
-	}
 	key = provider.NormalizeKey(key)
 	keep := key == ""
+	var kept reusable
 	if keep {
-		key = before.value
+		if kept, err = e.reuse(p); err != nil {
+			return err
+		}
+		key = kept.key.value
 	}
 	if key == "" && p.Preset != provider.PresetCustom {
 		return fmt.Errorf("%w: it is empty", provider.ErrBadKey)
+	}
+	if e.localKey != "" && key == e.localKey {
+		// With its own address as well, D-Router would call itself without end.
+		return errors.New("this is the key of D-Router itself; enter the API key of the provider")
 	}
 	ctx, cancel := context.WithTimeout(ctx, verifyLimit)
 	defer cancel()
@@ -122,23 +201,51 @@ func (e *Engine) AddProvider(ctx context.Context, p config.Provider, key string)
 
 	e.edit.Lock()
 	defer e.edit.Unlock()
+	if keep {
+		now, err := e.reuse(p)
+		if err != nil {
+			return err
+		}
+		if now != kept {
+			return errors.New("the provider was changed at the same time; try again")
+		}
+	}
+	if err := e.saveProvider(p, storedKey{key, true}); err != nil {
+		return err
+	}
+	e.router.Reset(p.ID)
+	return nil
+}
+
+// saveProvider stores the key and then the settings, or neither. The caller holds
+// edit.
+func (e *Engine) saveProvider(p config.Provider, key storedKey) error {
 	old, err := e.providerKey(p.ID)
 	if err != nil {
 		return err
 	}
-	if keep && old != before {
-		return errors.New("the API key was changed at the same time; try again")
+	now, found, wasMoving := e.configured(p.ID)
+	moves := found && now != p
+	if moves {
+		e.setMoving(p.ID, true)
 	}
-	if checked := (storedKey{key, true}); old != checked {
-		if err := e.setProviderKey(p.ID, checked); err != nil {
-			return err
+	if old != key {
+		err = e.setProviderKey(p.ID, key)
+	}
+	if err == nil {
+		if err = e.commit(func(s *config.Settings) { put(s, p) }, p.ID); err == nil {
+			return nil
+		}
+		err = errors.Join(err, e.setProviderKey(p.ID, old))
+	}
+	if moves && !wasMoving {
+		// The mark stays if the new key may still be there: it must not go to the old
+		// address.
+		if left, readErr := e.providerKey(p.ID); readErr == nil && left == old {
+			e.setMoving(p.ID, false)
 		}
 	}
-	if err := e.commit(func(s *config.Settings) { put(s, p) }); err != nil {
-		return errors.Join(err, e.setProviderKey(p.ID, old))
-	}
-	e.router.Reset(p.ID)
-	return nil
+	return err
 }
 
 // RemoveProvider removes a provider, its models from all lists, and its key. If the
@@ -153,7 +260,7 @@ func (e *Engine) RemoveProvider(id string) error {
 			for _, list := range []*[]config.ModelRef{&s.Main, &s.Fast, &s.Extra} {
 				*list = slices.DeleteFunc(*list, func(r config.ModelRef) bool { return r.Provider == id })
 			}
-		})
+		}, id)
 		if err != nil {
 			return err
 		}

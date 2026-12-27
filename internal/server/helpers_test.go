@@ -24,7 +24,6 @@ const (
 	countPath     = "/v1/messages/count_tokens"
 	chatPath      = "/v1/chat/completions"
 	responsesPath = "/v1/responses"
-	modelsPath    = "/v1/models"
 
 	chatRequest = `{"model":"main","messages":[{"role":"user","content":"hi"}]}`
 	chatStream  = `{"model":"main","stream":true,"messages":[{"role":"user","content":"hi"}]}`

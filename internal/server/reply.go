@@ -68,7 +68,7 @@ func (s *sink) Body(b []byte) error {
 }
 
 // models lists the names a tool can ask for.
-func (h *handler) models(w *reply, r *http.Request, _ provider.Format) {
+func (h *handler) models(w *reply, _ *http.Request, format provider.Format) {
 	settings := h.Settings()
 	ids, owners := []string{"main", "fast"}, []string{"d-router", "d-router"}
 	seen := map[config.ModelRef]bool{}
@@ -81,17 +81,16 @@ func (h *handler) models(w *reply, r *http.Request, _ provider.Format) {
 		}
 	}
 
-	anthropic := r.Header.Get("Anthropic-Version") != ""
 	data := make([]map[string]any, len(ids))
 	for i, id := range ids {
-		if anthropic {
+		if format == provider.Messages {
 			data[i] = map[string]any{"type": "model", "id": id, "display_name": id, "created_at": "1970-01-01T00:00:00Z"}
 		} else {
 			data[i] = map[string]any{"object": "model", "id": id, "created": 0, "owned_by": owners[i]}
 		}
 	}
 	list := map[string]any{"object": "list", "data": data}
-	if anthropic {
+	if format == provider.Messages {
 		list = map[string]any{"data": data, "has_more": false, "first_id": ids[0], "last_id": ids[len(ids)-1]}
 	}
 	body, _ := json.Marshal(list) // strings and numbers, cannot fail

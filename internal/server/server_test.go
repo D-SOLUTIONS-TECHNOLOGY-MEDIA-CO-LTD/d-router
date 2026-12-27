@@ -162,6 +162,15 @@ func TestPaused(t *testing.T) {
 	f.wantDone(t, 0)
 }
 
+func TestModelsErrors(t *testing.T) {
+	f := newFixture(t)
+	for method, want := range map[string]int{"POST": 405, "GET": 401} {
+		r := request(method, modelsPath, "")
+		r.Header = http.Header{"Anthropic-Version": {"2023-06-01"}}
+		wantError(t, f.do(r), messagesPath, want) // in the shape of Messages
+	}
+}
+
 func TestModels(t *testing.T) {
 	f := newFixture(t)
 	want := []string{"main", "fast", "up/a/b", "up/small", "up/extra"}
