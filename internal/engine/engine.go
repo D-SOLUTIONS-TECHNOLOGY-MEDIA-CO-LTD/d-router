@@ -32,6 +32,9 @@ const (
 	reasoningSize = 64 << 20
 )
 
+// ErrKeychain reports that a key could not be read or stored.
+var ErrKeychain = errors.New("the keychain that holds the keys cannot be used")
+
 // Options is what Open needs. Tools, HTTP and Log may be nil.
 type Options struct {
 	DataDir string
@@ -136,7 +139,7 @@ func open(o Options, h hooks) (_ *Engine, err error) {
 	}
 	localKey, err := secrets.EnsureLocalKey(o.Secrets)
 	if err != nil {
-		return nil, fmt.Errorf("the keychain that holds the keys cannot be used: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrKeychain, err)
 	}
 
 	e := &Engine{
@@ -196,6 +199,9 @@ func (e *Engine) SetPaused(paused bool) {
 	e.paused.Store(paused)
 	e.changed()
 }
+
+// Paused reports whether the server refuses requests.
+func (e *Engine) Paused() bool { return e.paused.Load() }
 
 // Status is a summary for the user. Requests, Tokens and Switched count from
 // midnight, local time.

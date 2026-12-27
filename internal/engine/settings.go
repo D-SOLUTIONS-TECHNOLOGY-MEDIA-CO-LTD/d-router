@@ -140,7 +140,7 @@ func (e *Engine) providerKey(id string) (storedKey, error) {
 		return storedKey{}, nil
 	}
 	if err != nil {
-		return storedKey{}, fmt.Errorf("read the API key: %w", err)
+		return storedKey{}, fmt.Errorf("%w: read the API key: %w", ErrKeychain, err)
 	}
 	return storedKey{value, true}, nil
 }
@@ -153,7 +153,7 @@ func (e *Engine) setProviderKey(id string, key storedKey) error {
 		err = nil
 	}
 	if err != nil {
-		return fmt.Errorf("store the API key: %w", err)
+		return fmt.Errorf("%w: store the API key: %w", ErrKeychain, err)
 	}
 	return nil
 }
