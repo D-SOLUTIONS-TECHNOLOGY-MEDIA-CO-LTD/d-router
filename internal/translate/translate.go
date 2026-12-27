@@ -12,8 +12,15 @@ import (
 	"drouter/internal/provider"
 )
 
-// Hints is what the response direction needs to know about the request.
-type Hints struct{ CustomTools map[string]bool }
+// Hints is what the response direction needs to know about the request. The keys
+// are the tool names the upstream sees.
+type Hints struct {
+	CustomTools map[string]bool           // tools that take free text
+	Namespaced  map[string]NamespacedTool // tools declared in a Responses namespace
+}
+
+// NamespacedTool is the client's name for a tool.
+type NamespacedTool struct{ Namespace, Name string }
 
 // Result is a translated request.
 type Result struct {
@@ -27,8 +34,12 @@ var ErrInvalid = errors.New("invalid request")
 
 type pair struct{ client, upstream provider.Format }
 
-var converters = map[pair]func(body []byte, model string) (Result, error){
-	{provider.Messages, provider.Chat}: messagesToChat,
+type requestConverter = func(body []byte, model string) (Result, error)
+
+var converters = map[pair]requestConverter{
+	{client: provider.Messages, upstream: provider.Chat}:  messagesToChat,
+	{client: provider.Responses, upstream: provider.Chat}: responsesToChat,
+	{client: provider.Chat, upstream: provider.Messages}:  chatToMessages,
 }
 
 // Request converts body from the client format to the upstream format and sets
@@ -37,11 +48,14 @@ func Request(client, upstream provider.Format, body []byte, model string) (Resul
 	if client == upstream {
 		return sameFormat(client, body, model)
 	}
-	convert := converters[pair{client, upstream}]
-	if convert == nil {
+	if convert := converters[pair{client, upstream}]; convert != nil {
+		return convert(body, model)
+	}
+	toChat, fromChat := converters[pair{client, provider.Chat}], converters[pair{provider.Chat, upstream}]
+	if toChat == nil || fromChat == nil {
 		return Result{}, fmt.Errorf("unsupported translation from %s to %s", client, upstream)
 	}
-	return convert(body, model)
+	return chainRequest(toChat, fromChat, body, model)
 }
 
 func invalid(format string, args ...any) error {

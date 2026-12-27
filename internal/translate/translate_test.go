@@ -206,7 +206,7 @@ func TestSameFormatInvalid(t *testing.T) {
 }
 
 func TestUnsupportedPair(t *testing.T) {
-	_, err := Request(provider.Chat, provider.Messages, []byte(`{"model":"a"}`), "up")
+	_, err := Request(provider.Chat, provider.Responses, []byte(`{"model":"a"}`), "up")
 	if err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("err = %v, want a non-ErrInvalid error", err)
 	}

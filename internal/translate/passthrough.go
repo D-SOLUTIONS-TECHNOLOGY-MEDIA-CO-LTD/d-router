@@ -12,6 +12,8 @@ import (
 // of the response.
 type passthrough struct {
 	format   provider.Format
+	model    string
+	id       string // response ID of a Responses stream
 	usage    Usage
 	content  bool
 	finished bool // a Chat finish_reason was seen; usage and [DONE] may follow
@@ -50,7 +52,10 @@ func (s *passthrough) Finish(cause error) []sse.Event {
 	if cause == nil && s.finished {
 		return nil
 	}
-	return []sse.Event{failure(s.format, cause, s.sequence)}
+	if s.format == provider.Responses {
+		return []sse.Event{responsesFailure(newResponsesReply(s.id, s.model), cause, s.sequence)}
+	}
+	return []sse.Event{failure(s.format, cause)}
 }
 
 // wireUsage covers the usage objects of all three formats.
@@ -60,6 +65,9 @@ type wireUsage struct {
 	PromptTokensDetails struct {
 		CachedTokens int `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 
 	InputTokens              int `json:"input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
@@ -201,6 +209,7 @@ func (s *passthrough) inspectResponses(kind string, data []byte) error {
 			} `json:"content"`
 		} `json:"item"`
 		Response struct {
+			ID    string    `json:"id"`
 			Usage wireUsage `json:"usage"`
 		} `json:"response"`
 	}
@@ -208,6 +217,9 @@ func (s *passthrough) inspectResponses(kind string, data []byte) error {
 		return err
 	}
 	s.count(v.Response.Usage)
+	if s.id == "" {
+		s.id = v.Response.ID
+	}
 	switch {
 	case kind == "response.completed" || kind == "response.incomplete":
 		s.done = true

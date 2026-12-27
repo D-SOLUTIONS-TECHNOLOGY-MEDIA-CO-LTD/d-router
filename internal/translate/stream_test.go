@@ -166,8 +166,12 @@ func checkErrorEvent(t *testing.T, what string, format provider.Format, events [
 		t.Fatalf("%s: got %d events, want one error:\n%s", what, len(events), dump(events))
 	}
 	var v struct {
-		Type, Message string
-		Error         struct{ Type, Message string }
+		Type     string
+		Error    struct{ Type, Message string }
+		Response struct {
+			ID, Object, Status string
+			Error              struct{ Code, Message string }
+		}
 	}
 	if err := json.Unmarshal(events[0].Data, &v); err != nil {
 		t.Fatal(err)
@@ -177,7 +181,9 @@ func checkErrorEvent(t *testing.T, what string, format provider.Format, events [
 	case provider.Messages:
 		ok = events[0].Name == "error" && v.Type == "error" && v.Error.Type == "api_error" && v.Error.Message != ""
 	case provider.Responses:
-		ok = events[0].Name == "error" && v.Type == "error" && v.Message != ""
+		r := v.Response
+		ok = events[0].Name == "response.failed" && v.Type == "response.failed" && r.ID != "" &&
+			r.Object == "response" && r.Status == "failed" && r.Error.Code == "server_error" && r.Error.Message != ""
 	case provider.Chat:
 		ok = events[0].Name == "" && v.Error.Type == "server_error" && v.Error.Message != ""
 	}

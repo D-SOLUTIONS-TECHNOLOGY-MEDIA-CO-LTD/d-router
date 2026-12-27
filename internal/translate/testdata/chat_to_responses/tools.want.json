@@ -1,0 +1,64 @@
+{
+ "id": "resp_1",
+ "object": "response",
+ "created_at": 0,
+ "status": "completed",
+ "error": null,
+ "incomplete_details": null,
+ "model": "main",
+ "output": [
+  {
+   "type": "reasoning",
+   "id": "rs_2",
+   "status": "completed",
+   "summary": [
+    {
+     "type": "summary_text",
+     "text": "Hm"
+    }
+   ]
+  },
+  {
+   "type": "message",
+   "id": "msg_3",
+   "status": "completed",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "output_text",
+     "text": "Hello",
+     "annotations": [],
+     "logprobs": []
+    }
+   ]
+  },
+  {
+   "type": "function_call",
+   "id": "fc_4",
+   "status": "completed",
+   "call_id": "c1",
+   "name": "find",
+   "namespace": "mcp__docs",
+   "arguments": "{\"n\":12345678901234567890}"
+  },
+  {
+   "type": "custom_tool_call",
+   "id": "ctc_5",
+   "status": "completed",
+   "call_id": "c2",
+   "name": "apply_patch",
+   "input": "a\nb"
+  }
+ ],
+ "usage": {
+  "input_tokens": 100,
+  "input_tokens_details": {
+   "cached_tokens": 40
+  },
+  "output_tokens": 7,
+  "output_tokens_details": {
+   "reasoning_tokens": 2
+  },
+  "total_tokens": 107
+ }
+}

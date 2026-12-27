@@ -40,12 +40,21 @@ var (
 	errBuffer      = errors.New("upstream response exceeds the 16 MiB buffer")
 )
 
-var responses = map[pair]func(body []byte, model string, h Hints) ([]byte, Usage, error){
-	{client: provider.Messages, upstream: provider.Chat}: chatToMessagesResponse,
+type (
+	responseConverter = func(body []byte, model string, h Hints) ([]byte, Usage, error)
+	streamCreator     = func(model string, h Hints) Stream
+)
+
+var responses = map[pair]responseConverter{
+	{client: provider.Messages, upstream: provider.Chat}:  chatToMessagesResponse,
+	{client: provider.Responses, upstream: provider.Chat}: chatToResponsesResponse,
+	{client: provider.Chat, upstream: provider.Messages}:  messagesToChatResponse,
 }
 
-var streams = map[pair]func(model string, h Hints) Stream{
-	{client: provider.Messages, upstream: provider.Chat}: newChatToMessages,
+var streams = map[pair]streamCreator{
+	{client: provider.Messages, upstream: provider.Chat}:  newChatToMessages,
+	{client: provider.Responses, upstream: provider.Chat}: newChatToResponses,
+	{client: provider.Chat, upstream: provider.Messages}:  newMessagesToChat,
 }
 
 func unsupportedResponse(upstream, client provider.Format) error {
@@ -62,23 +71,30 @@ func Response(upstream, client provider.Format, body []byte, model string, h Hin
 		}
 		return body, usage, nil
 	}
-	convert := responses[pair{client, upstream}]
-	if convert == nil {
+	if convert := responses[pair{client, upstream}]; convert != nil {
+		return convert(body, model, h)
+	}
+	toChat, fromChat := responses[pair{provider.Chat, upstream}], responses[pair{client, provider.Chat}]
+	if toChat == nil || fromChat == nil {
 		return nil, Usage{}, unsupportedResponse(upstream, client)
 	}
-	return convert(body, model, h)
+	return chainResponse(toChat, fromChat, body, model, h)
 }
 
 // NewStream returns the translator for one streaming response. model is the name
 // reported to the client. Events in the client's own format are left unchanged.
 func NewStream(upstream, client provider.Format, model string, h Hints) Stream {
 	if upstream == client {
-		return &passthrough{format: client}
+		return &passthrough{format: client, model: model}
 	}
 	if create := streams[pair{client, upstream}]; create != nil {
 		return create(model, h)
 	}
-	return &passthrough{format: client, failed: unsupportedResponse(upstream, client)}
+	toChat, fromChat := streams[pair{provider.Chat, upstream}], streams[pair{client, provider.Chat}]
+	if toChat != nil && fromChat != nil {
+		return &chainedStream{first: toChat(model, h), second: fromChat(model, h)}
+	}
+	return &passthrough{format: client, model: model, failed: unsupportedResponse(upstream, client)}
 }
 
 // checkObject rejects anything but a JSON object.
@@ -99,22 +115,21 @@ func jsonEvent(name string, v any) sse.Event {
 	return sse.Event{Name: name, Data: data}
 }
 
-// failure is the error event that ends a broken stream. It carries only a generic
-// message, because cause may describe upstream internals.
-func failure(client provider.Format, cause error, sequence int) sse.Event {
-	message := "The upstream response failed before it was complete."
+// failureMessage is generic, because cause may describe upstream internals.
+func failureMessage(cause error) string {
 	if cause == nil {
-		message = "The upstream response ended before it was complete."
+		return "The upstream response ended before it was complete."
 	}
-	switch client {
-	case provider.Messages:
-		return sse.Event{Name: "error", Data: ErrorBody(client, http.StatusBadGateway, message)}
-	case provider.Responses:
-		return jsonEvent("error", map[string]any{
-			"type": "error", "code": "server_error", "message": message, "param": nil, "sequence_number": sequence,
-		})
+	return "The upstream response failed before it was complete."
+}
+
+// failure is the error event that ends a broken Messages or Chat stream.
+func failure(client provider.Format, cause error) sse.Event {
+	e := sse.Event{Data: ErrorBody(client, http.StatusBadGateway, failureMessage(cause))}
+	if client == provider.Messages {
+		e.Name = "error"
 	}
-	return sse.Event{Data: ErrorBody(client, http.StatusBadGateway, message)}
+	return e
 }
 
 // ErrorBody encodes an HTTP error response in the client's native shape.

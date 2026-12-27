@@ -19,7 +19,12 @@ type chatRequest struct {
 	Tools             []chatTool         `json:"tools,omitempty"`
 	ToolChoice        any                `json:"tool_choice,omitempty"`
 	ParallelToolCalls *bool              `json:"parallel_tool_calls,omitempty"`
+	ReasoningEffort   string             `json:"reasoning_effort,omitempty"`
+	ResponseFormat    any                `json:"response_format,omitempty"`
 }
+
+// noParameters is the schema of a tool declared without one.
+const noParameters = `{"type":"object","properties":{}}`
 
 type chatStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
@@ -467,7 +472,7 @@ func chatTools(out *chatRequest, in object, dropped drops) error {
 				return err
 			}
 			if fn.Parameters == nil {
-				fn.Parameters = json.RawMessage(`{"type":"object","properties":{}}`)
+				fn.Parameters = json.RawMessage(noParameters)
 			}
 			out.Tools = append(out.Tools, chatTool{Type: "function", Function: fn})
 		}

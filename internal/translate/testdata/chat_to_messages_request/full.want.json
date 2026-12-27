@@ -1,0 +1,18 @@
+{
+  "model": "up-model", "stream": true, "max_tokens": 20, "temperature": 1, "top_p": 0.9, "stop_sequences": ["END"],
+  "system": "One\nTwo", "tool_choice": {"type": "any", "disable_parallel_tool_use": true},
+  "messages": [
+    {"role": "user", "content": [{"type": "text", "text": "Look"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}, {"type": "text", "text": "at this"}]},
+    {"role": "assistant", "content": [{"type": "tool_use", "id": "functions_f_0", "name": "f", "input": {"n": 12345678901234567890}}, {"type": "tool_use", "id": "b", "name": "g", "input": {}}]},
+    {"role": "user", "content": [
+      {"type": "tool_result", "tool_use_id": "functions_f_0", "content": [{"type": "text", "text": "1"}]},
+      {"type": "tool_result", "tool_use_id": "b", "content": [{"type": "text", "text": "2"}]},
+      {"type": "image", "source": {"type": "url", "url": "https://i/x.png"}}]},
+    {"role": "assistant", "content": [{"type": "text", "text": "Done"}]}
+  ],
+  "tools": [
+    {"name": "f", "description": "F", "input_schema": {"type": "object", "properties": {"n": {"type": "integer"}}}},
+    {"name": "g", "input_schema": {"type": "object", "properties": {}}},
+    {"name": "h", "input_schema": {"type": "object"}}
+  ]
+}
