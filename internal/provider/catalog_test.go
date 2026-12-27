@@ -41,11 +41,15 @@ func TestResolveCatalog(t *testing.T) {
 			ModelsURL: "https://generativelanguage.googleapis.com/v1beta/openai/models",
 		}),
 		"openrouter": bearer(Definition{
-			Name:      "OpenRouter",
-			KeyURL:    "https://openrouter.ai/settings/keys",
-			Endpoints: map[Format]string{Chat: "https://openrouter.ai/api/v1/chat/completions"},
-			ModelsURL: "https://openrouter.ai/api/v1/models",
-			VerifyURL: "https://openrouter.ai/api/v1/key",
+			Name:   "OpenRouter",
+			KeyURL: "https://openrouter.ai/settings/keys",
+			Endpoints: map[Format]string{
+				Messages: "https://openrouter.ai/api/v1/messages",
+				Chat:     "https://openrouter.ai/api/v1/chat/completions",
+			},
+			ModelsURL:      "https://openrouter.ai/api/v1/models",
+			MessagesModels: []string{"anthropic/", "~anthropic/"},
+			VerifyURL:      "https://openrouter.ai/api/v1/key",
 		}),
 		"deepseek": bearer(Definition{
 			Name:      "DeepSeek",

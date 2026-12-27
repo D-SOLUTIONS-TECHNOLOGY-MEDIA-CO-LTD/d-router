@@ -33,6 +33,18 @@ type Definition struct {
 	CountTokensURL, ModelsURL, VerifyURL string // empty VerifyURL: use ModelsURL
 	AuthHeader, AuthPrefix               string
 	ExtraHeaders                         map[string]string
+	// MessagesModels limits the Messages endpoint to models with one of these
+	// prefixes. Empty: no limit.
+	MessagesModels []string
+}
+
+// Speaks reports whether the provider takes requests for model in format f.
+func (d Definition) Speaks(f Format, model string) bool {
+	if d.Endpoints[f] == "" {
+		return false
+	}
+	return f != Messages || len(d.MessagesModels) == 0 ||
+		slices.ContainsFunc(d.MessagesModels, func(prefix string) bool { return strings.HasPrefix(model, prefix) })
 }
 
 var catalog = map[string]Definition{
@@ -62,11 +74,16 @@ var catalog = map[string]Definition{
 		ModelsURL: "https://generativelanguage.googleapis.com/v1beta/openai/models",
 	}),
 	"openrouter": bearer(Definition{
-		Name:      "OpenRouter",
-		KeyURL:    "https://openrouter.ai/settings/keys",
-		Endpoints: map[Format]string{Chat: "https://openrouter.ai/api/v1/chat/completions"},
+		Name:   "OpenRouter",
+		KeyURL: "https://openrouter.ai/settings/keys",
+		Endpoints: map[Format]string{
+			Messages: "https://openrouter.ai/api/v1/messages",
+			Chat:     "https://openrouter.ai/api/v1/chat/completions",
+		},
 		ModelsURL: "https://openrouter.ai/api/v1/models",
-		VerifyURL: "https://openrouter.ai/api/v1/key", // the model list is public
+		// For other models it refuses tools that Claude Code loads later (defer_loading).
+		MessagesModels: []string{"anthropic/", "~anthropic/"},
+		VerifyURL:      "https://openrouter.ai/api/v1/key", // the model list is public
 	}),
 	"deepseek": bearer(Definition{
 		Name:      "DeepSeek",

@@ -365,3 +365,26 @@ func TestReasoningCopiesInput(t *testing.T) {
 		}
 	}
 }
+
+// DeepSeek refuses calls without the field, but takes an empty one.
+func TestBlankReasoning(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"missing", `{"x":1.0,"messages":[{"role":"assistant","content":null,"tool_calls":[{"id":"a"}]}]}`,
+			`{"x":1.0,"messages":[{"role":"assistant","content":null,"tool_calls":[{"id":"a"}],"reasoning_content":""}]}`},
+		{"null", `{"messages":[{"role":"assistant","reasoning_content":null,"tool_calls":[{"id":"a"}]}]}`,
+			`{"messages":[{"role":"assistant","reasoning_content":"","tool_calls":[{"id":"a"}]}]}`},
+		{"present", `{"messages":[ {"role":"assistant","reasoning_content":"r","tool_calls":[{"id":"a"}]}]}`, ""},
+		{"empty", `{"messages":[ {"role":"assistant","reasoning_content":"","tool_calls":[{"id":"a"}]}]}`, ""},
+		{"no calls", `{"messages":[ {"role":"assistant","content":"x"},{"role":"assistant","tool_calls":[]},{"role":"user","tool_calls":[{}]}]}`, ""},
+		{"no JSON", `{"messages":`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.want == "" {
+				c.want = c.in
+			}
+			if got := string(BlankReasoning([]byte(c.in))); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}

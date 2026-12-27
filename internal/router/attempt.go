@@ -45,7 +45,7 @@ func (a *attempt) run(ctx context.Context, settings config.Settings) (*failure, 
 	if failed != nil {
 		return failed, nil
 	}
-	upstream, ok := chooseFormat(def, a.call.Client)
+	upstream, ok := chooseFormat(def, a.call.Client, a.ref.Model)
 	if !ok {
 		return &failure{reason: "format not supported"}, nil
 	}
@@ -71,6 +71,9 @@ func (a *attempt) run(ctx context.Context, settings config.Settings) (*failure, 
 		if a.router.deps.Reasoning != nil {
 			body = a.router.deps.Reasoning.Restore(a.ref.Provider, body)
 		}
+		if configured.Preset == "deepseek" {
+			body = translate.BlankReasoning(body)
+		}
 	}
 	var toolHeader http.Header
 	if upstream == a.call.Client {
@@ -92,9 +95,9 @@ func lookup(settings config.Settings, id string) (config.Provider, provider.Defi
 }
 
 // chooseFormat prefers the client's own format, which needs no translation.
-func chooseFormat(d provider.Definition, client provider.Format) (provider.Format, bool) {
+func chooseFormat(d provider.Definition, client provider.Format, model string) (provider.Format, bool) {
 	for _, f := range []provider.Format{client, provider.Chat, provider.Messages} {
-		if d.Endpoints[f] != "" {
+		if d.Speaks(f, model) {
 			return f, true
 		}
 	}

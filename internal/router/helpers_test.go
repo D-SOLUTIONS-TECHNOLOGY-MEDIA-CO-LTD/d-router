@@ -22,10 +22,11 @@ import (
 
 // Hosts of the providers used in the tests; the preset is also the provider ID.
 var hosts = map[string]string{
-	"openai":    "api.openai.com",
-	"anthropic": "api.anthropic.com",
-	"deepseek":  "api.deepseek.com",
-	"gemini":    "generativelanguage.googleapis.com",
+	"openai":     "api.openai.com",
+	"anthropic":  "api.anthropic.com",
+	"deepseek":   "api.deepseek.com",
+	"openrouter": "openrouter.ai",
+	"gemini":     "generativelanguage.googleapis.com",
 }
 
 const (

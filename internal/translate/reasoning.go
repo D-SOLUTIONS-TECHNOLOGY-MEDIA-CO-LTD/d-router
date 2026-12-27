@@ -182,6 +182,12 @@ func (c *ReasoningCache) lookup(provider, callID string) *reasoningEntry {
 // nothing to add, chatRequest itself is returned; otherwise all other values keep
 // their bytes and order.
 func (c *ReasoningCache) Restore(provider string, chatRequest []byte) []byte {
+	return editMessages(chatRequest, func(message []byte) []byte { return c.restoreMessage(provider, message) })
+}
+
+// editMessages replaces the messages of a Chat request for which edit does not
+// return nil. All other bytes are kept.
+func editMessages(chatRequest []byte, edit func(message []byte) []byte) []byte {
 	members, err := scanObject(chatRequest)
 	if err != nil {
 		return chatRequest
@@ -192,14 +198,39 @@ func (c *ReasoningCache) Restore(provider string, chatRequest []byte) []byte {
 	}
 	changed := false
 	for i, message := range messages {
-		if restored := c.restoreMessage(provider, message); restored != nil {
-			messages[i], changed = restored, true
+		if edited := edit(message); edited != nil {
+			messages[i], changed = edited, true
 		}
 	}
 	if !changed {
 		return chatRequest
 	}
 	return splice(chatRequest, members, map[string][]byte{"messages": joinArray(messages)})
+}
+
+// BlankReasoning gives every assistant message with tool calls an empty
+// reasoning_content if it has none. DeepSeek refuses a running tool loop without the
+// field, as after a failover from another provider.
+func BlankReasoning(chatRequest []byte) []byte {
+	return editMessages(chatRequest, blankReasoning)
+}
+
+func blankReasoning(message []byte) []byte {
+	members, err := scanObject(message)
+	if err != nil {
+		return nil
+	}
+	values := lastValues(message, members)
+	var role string
+	var calls []json.RawMessage
+	if json.Unmarshal(values["role"], &role) != nil || role != "assistant" ||
+		json.Unmarshal(values["tool_calls"], &calls) != nil || len(calls) == 0 {
+		return nil
+	}
+	if have := string(values["reasoning_content"]); have != "" && have != "null" {
+		return nil
+	}
+	return splice(message, members, map[string][]byte{"reasoning_content": []byte(`""`)})
 }
 
 // lastValues returns the raw value of every key; the last duplicate counts.
